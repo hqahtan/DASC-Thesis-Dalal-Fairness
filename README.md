@@ -17,3 +17,8 @@ python -m pip install --upgrade pip setuptools wheel
 ```bash
 pip install -r requirements.txt
 ```
+## Setup Jupyter notebook
+```bash
+pip install jupyterlab ipykernel
+python -m ipykernel install --user --name thesis-ai360 --display-name "Python (thesis-ai360)"
+```
