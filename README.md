@@ -8,11 +8,12 @@ This repository contains the codebase for a research project investigating **alg
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-
+```
 ### Upgrade pip and build tools
 ```bash
 python -m pip install --upgrade pip setuptools wheel
-
+```
 ### Install project dependencies
 ```bash
 pip install -r requirements.txt
+```
