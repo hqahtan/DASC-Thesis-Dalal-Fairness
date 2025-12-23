@@ -2,3 +2,17 @@
 
 ## Overview
 This repository contains the codebase for a research project investigating **algorithmic fairness in machine learning models** from a Different Perspective
+
+
+### Create and activate a virtual environment
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+
+### Upgrade pip and build tools
+```bash
+python -m pip install --upgrade pip setuptools wheel
+
+### Install project dependencies
+```bash
+pip install -r requirements.txt
