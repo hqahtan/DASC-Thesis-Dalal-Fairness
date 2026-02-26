@@ -1,0 +1,226 @@
+import os
+import uuid
+from dataclasses import dataclass
+from typing import Dict, List, Tuple, Optional
+
+import numpy as np
+import pandas as pd
+from flask import Flask, render_template, request, redirect, url_for
+
+import matplotlib
+matplotlib.use("Agg") 
+
+import matplotlib.pyplot as plt
+
+# AIF360 datasets that is available locally too!! 
+from aif360.datasets import (
+    AdultDataset,
+    GermanDataset,
+    CompasDataset,
+    BankDataset,
+    MEPSDataset19,
+)
+
+app = Flask(__name__)
+
+CHART_DIR = os.path.join("static", "charts")
+os.makedirs(CHART_DIR, exist_ok=True)
+
+
+# key pair dataset
+@dataclass(frozen=True)
+class DatasetSpec:
+    key: str
+    label: str
+    loader: callable 
+
+def load_adult():
+    return AdultDataset()
+
+def load_german():
+    return GermanDataset()
+
+def load_compas():
+    return CompasDataset()
+
+def load_bank():
+    return BankDataset()
+
+def load_meps19():
+    return MEPSDataset19()
+
+
+DATASETS: List[DatasetSpec] = [
+    DatasetSpec("adult", "Adult (Census Income)", load_adult),
+    DatasetSpec("german", "German Credit", load_german),
+    DatasetSpec("compas", "COMPAS", load_compas),
+    DatasetSpec("bank", "Bank Marketing", load_bank),
+    DatasetSpec("meps19", "MEPS 2019", load_meps19),
+
+]
+#for fast lookup by key
+DATASET_MAP: Dict[str, DatasetSpec] = {d.key: d for d in DATASETS}
+
+# some herlpers 
+def aif360_to_df(ds) -> pd.DataFrame:
+    df = pd.DataFrame(ds.features, columns=list(ds.feature_names))
+    df["_label"] = ds.labels.ravel()
+    return df
+
+def get_label_info(ds) -> Tuple[str, float]:
+    label_name = ds.label_names[0] if getattr(ds, "label_names", None) else "_label"
+    favorable = ds.favorable_label if hasattr(ds, "favorable_label") else 1
+    return label_name, favorable
+
+def safe_plot_filename(prefix: str) -> str:
+    #generate a unique name each time!
+    return f"{prefix}_{uuid.uuid4().hex}.png"
+
+
+#Visualize data imbalance 
+def plot_label_distribution(df: pd.DataFrame, favorable_value, out_path: str) -> None:
+    # Mapping
+    y = df["_label"].values
+    fav = np.sum(y == favorable_value)
+    unfav = len(y) - fav
+
+    plt.figure()
+    plt.bar(["Favorable", "Unfavorable"], [fav, unfav])
+    plt.title("Label distribution")
+    plt.ylabel("Count")
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.close()
+
+def plot_sensitive_group_rates(
+    df: pd.DataFrame,
+    sens_attr: str,
+    favorable_value,
+    out_path: str
+) -> None:
+    
+    if sens_attr not in df.columns:
+        raise ValueError(f"Sensitive attr  '{sens_attr}' not there!! ")
+
+    grp = (
+        df.groupby(sens_attr)["_label"]
+        .apply(lambda s: np.mean(s.values == favorable_value))
+        .sort_index()
+    )
+
+    plt.figure()
+    plt.bar([str(i) for i in grp.index], grp.values)
+    plt.title(f"Favorable rate by {sens_attr}")
+    plt.xlabel(sens_attr)
+    plt.ylabel("P(y=favorable)")
+    plt.ylim(0, 1)
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.close()
+
+def infer_sensitive_attributes(ds) -> List[str]:
+    # looking for what senstive attrib exist
+    names = getattr(ds, "protected_attribute_names", None)
+    if names:
+        return list(names)
+
+    # in case nothing exists
+    common_nm = ["sex", "gender", "race", "age"]
+    return [c for c in common_nm if c in ds.feature_names]
+
+
+
+
+
+# Flask routes
+
+@app.route("/", methods=["GET"])
+def index():
+    return render_template("index.html", datasets=DATASETS)
+
+@app.route("/dataset", methods=["GET"])
+def dataset_view():
+    key = request.args.get("key")
+    if not key or key not in DATASET_MAP:
+        return redirect(url_for("index"))
+
+    spec = DATASET_MAP[key]
+    ds = spec.loader()
+    df = aif360_to_df(ds)
+    label_name, favorable_value = get_label_info(ds)
+
+    sensitiv_attrs = infer_sensitive_attributes(ds)
+
+   # all charts are here
+    charts = {}
+
+    label_chart = safe_plot_filename("labeldist")
+    label_chart_path = os.path.join(CHART_DIR, label_chart)
+
+
+    plot_label_distribution(df, favorable_value, label_chart_path)
+    charts["labeldist"] = f"charts/{label_chart}"
+
+    default_sens = sensitiv_attrs[0] if sensitiv_attrs else None
+    sens_chart = None
+    if default_sens:
+        sens_chart = safe_plot_filename("sensrate")
+        sens_chart_path = os.path.join(CHART_DIR, sens_chart)
+        plot_sensitive_group_rates(df, default_sens, favorable_value, sens_chart_path)
+
+    return render_template(
+        "dataset.html",
+        dataset_key=key,
+        dataset_label=spec.label,
+        n_rows=len(df),
+        n_features=len(ds.feature_names),
+        label_name=label_name,
+        favorable_value=favorable_value,
+        sens_attrs=sensitiv_attrs,
+        selected_sens=default_sens,
+        label_chart=charts["labeldist"],
+        sens_chart=(f"charts/{sens_chart}" if sens_chart else None),
+    )
+
+@app.route("/analyze", methods=["POST"])
+def analyze():
+    key = request.form.get("dataset_key")
+    sens_attr = request.form.get("sens_attr")
+
+    if not key or key not in DATASET_MAP:
+        return redirect(url_for("index"))
+
+    spec = DATASET_MAP[key]
+    ds = spec.loader()
+    df = aif360_to_df(ds)
+    _, favorable_value = get_label_info(ds)
+
+    sens_attrs = infer_sensitive_attributes(ds)
+
+    # charts again
+    label_chart = safe_plot_filename("labeldist")
+    plot_label_distribution(df, favorable_value, os.path.join(CHART_DIR, label_chart))
+
+    sens_chart = None
+    if sens_attr and sens_attr in df.columns:
+        sens_chart = safe_plot_filename("sensrate")
+        plot_sensitive_group_rates(
+            df, sens_attr, favorable_value, os.path.join(CHART_DIR, sens_chart)
+        )
+
+    return render_template(
+        "dataset.html",
+        dataset_key=key,
+        dataset_label=spec.label,
+        n_rows=len(df),
+        n_features=len(ds.feature_names),
+        label_name=ds.label_names[0],
+        favorable_value=favorable_value,
+        sens_attrs=sens_attrs,
+        selected_sens=sens_attr,
+        label_chart=f"charts/{label_chart}",
+        sens_chart=(f"charts/{sens_chart}" if sens_chart else None),
+    )
+
+if __name__ == "__main__":
+    app.run(debug=True)
