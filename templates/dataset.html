@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>{{ dataset_label }}</title>
+</head>
+<body>
+  <p><a href="{{ url_for('index') }}">← Back</a></p>
+
+  <h1>{{ dataset_label }}</h1>
+  <p>Rows: {{ n_rows }} | Features: {{ n_features }}</p>
+  <p>Label: {{ label_name }} | Favorable value: {{ favorable_value }}</p>
+
+  <h2>Imbalance / distributions</h2>
+  <div>
+    <h3>Label distribution</h3>
+    <img src="{{ url_for('static', filename=label_chart) }}" style="max-width:600px;">
+  </div>
+
+  <div>
+    <h3>Favorable rate by sensitive attribute</h3>
+
+    {% if sens_attrs|length == 0 %}
+      <p>No protected attributes detected for this dataset.</p>
+    {% else %}
+      <form method="POST" action="{{ url_for('analyze') }}">
+        <input type="hidden" name="dataset_key" value="{{ dataset_key }}"/>
+        <label for="sens_attr">Sensitive attribute:</label>
+        <select name="sens_attr" id="sens_attr">
+          {% for s in sens_attrs %}
+            <option value="{{ s }}" {% if s == selected_sens %}selected{% endif %}>
+              {{ s }}
+            </option>
+          {% endfor %}
+        </select>
+        <button type="submit">Update</button>
+      </form>
+
+      {% if sens_chart %}
+        <img src="{{ url_for('static', filename=sens_chart) }}" style="max-width:600px;">
+      {% endif %}
+    {% endif %}
+  </div>
+</body>
+</html>

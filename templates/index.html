@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>AIF360 Dataset Browser</title>
+</head>
+<body>
+  <h1>Select a dataset</h1>
+  <ul>
+    {% for d in datasets %}
+      <li>
+        <a href="{{ url_for('dataset_view', key=d.key) }}">{{ d.label }}</a>
+      </li>
+    {% endfor %}
+  </ul>
+</body>
+</html>
