@@ -16,7 +16,23 @@
     <h3>Label distribution</h3>
     <img src="{{ url_for('static', filename=label_chart) }}" style="max-width:600px;">
   </div>
+<h2>Dataset insights (before fairness analysis)</h2>
 
+
+
+<div>
+  <h3>Feature distributions </h3>
+  <img src="{{ url_for('static', filename=feature_hists_chart) }}" style="max-width:900px;">
+</div>
+
+
+
+{% if sens_groupsizes_chart %}
+  <div>
+    <h3>Sensitive group sizes</h3>
+    <img src="{{ url_for('static', filename=sens_groupsizes_chart) }}" style="max-width:900px;">
+  </div>
+{% endif %}
   <div>
     <h3>Favorable rate by sensitive attribute</h3>
 

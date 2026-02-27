@@ -129,7 +129,54 @@ def infer_sensitive_attributes(ds) -> List[str]:
     return [c for c in common_nm if c in ds.feature_names]
 
 
+def plot_single_hist(df: pd.DataFrame,out_path: str, top_k: int = 6) -> None:
+    """
+    Histograms of top-k variable features 
+    """
+    feats = df.drop(columns=["_label"], errors="ignore")
+    feats = feats.select_dtypes(include=[np.number]) #Only numeric 
 
+    stds = feats.std(axis=0, ddof=0).sort_values(ascending=False) #compute variability
+    cols = [c for c in stds.index.tolist() if np.isfinite(stds[c])][:top_k]
+    if not cols:
+        # nothing to plot
+        return
+
+    # simple grid sizing
+    n = len(cols)
+    ncols = 3 #there cols per row
+    nrows = int(np.ceil(n / ncols)) # how many rows we need
+
+    fig = plt.figure(figsize=(10, 3 * nrows))
+    for i, c in enumerate(cols, start=1):
+        ax = fig.add_subplot(nrows, ncols, i)
+        x = feats[c].values
+        x = x[np.isfinite(x)]
+        ax.hist(x, bins=20)
+        ax.set_title(str(c), fontsize=10)
+    fig.suptitle("Feature distributions", y=0.98)
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
+
+def plot_sensitive_group_sizes(df: pd.DataFrame, sens_attr: str, out_path: str) -> None:
+    """
+    Shows group sizes for a sensitive attribute.
+    """
+    if sens_attr not in df.columns:
+        raise ValueError(f"Sensitive attribute '{sens_attr}' not found in dataframe.")
+    counts = df[sens_attr].value_counts(dropna=False).sort_index()
+
+    plt.figure()
+    plt.bar([str(i) for i in counts.index], counts.values)
+    plt.title(f"Group sizes for {sens_attr}")
+    plt.xlabel(sens_attr)
+    plt.ylabel("Count")
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.close()
 
 
 # Flask routes
@@ -150,6 +197,20 @@ def dataset_view():
     label_name, favorable_value = get_label_info(ds)
 
     sensitiv_attrs = infer_sensitive_attributes(ds)
+  
+
+    hists_chart = safe_plot_filename("feature_hists")
+    hists_chart_path = os.path.join(CHART_DIR, hists_chart)
+    plot_single_hist(df, hists_chart_path, top_k=6)
+
+
+    group_sizes_chart = None
+    default_sens = sensitiv_attrs[0] if sensitiv_attrs else None
+    sens_chart = None
+    if default_sens:
+        group_sizes_chart = safe_plot_filename("sens_groupsizes")
+        group_sizes_chart_path = os.path.join(CHART_DIR, group_sizes_chart)
+        plot_sensitive_group_sizes(df, default_sens, group_sizes_chart_path)
 
    # all charts are here
     charts = {}
@@ -161,8 +222,8 @@ def dataset_view():
     plot_label_distribution(df, favorable_value, label_chart_path)
     charts["labeldist"] = f"charts/{label_chart}"
 
-    default_sens = sensitiv_attrs[0] if sensitiv_attrs else None
-    sens_chart = None
+    
+
     if default_sens:
         sens_chart = safe_plot_filename("sensrate")
         sens_chart_path = os.path.join(CHART_DIR, sens_chart)
@@ -180,6 +241,9 @@ def dataset_view():
         selected_sens=default_sens,
         label_chart=charts["labeldist"],
         sens_chart=(f"charts/{sens_chart}" if sens_chart else None),
+
+        feature_hists_chart=f"charts/{hists_chart}",
+        sens_groupsizes_chart=(f"charts/{group_sizes_chart}" if group_sizes_chart else None),
     )
 
 @app.route("/analyze", methods=["POST"])
@@ -193,7 +257,22 @@ def analyze():
     spec = DATASET_MAP[key]
     ds = spec.loader()
     df = aif360_to_df(ds)
-    _, favorable_value = get_label_info(ds)
+    label_name, favorable_value = get_label_info(ds)
+    
+
+
+
+    hists_chart = safe_plot_filename("feature_hists")
+    hists_chart = safe_plot_filename("feature_hists")
+    plot_single_hist(df, os.path.join(CHART_DIR, hists_chart), top_k=6)
+
+
+
+    group_sizes_chart = None
+    if sens_attr and sens_attr in df.columns:
+        group_sizes_chart = safe_plot_filename("sens_groupsizes")
+        plot_sensitive_group_sizes(df, sens_attr, os.path.join(CHART_DIR, group_sizes_chart))
+   
 
     sens_attrs = infer_sensitive_attributes(ds)
 
@@ -220,6 +299,9 @@ def analyze():
         selected_sens=sens_attr,
         label_chart=f"charts/{label_chart}",
         sens_chart=(f"charts/{sens_chart}" if sens_chart else None),
+  
+        feature_hists_chart=f"charts/{hists_chart}",
+        sens_groupsizes_chart=(f"charts/{group_sizes_chart}" if group_sizes_chart else None),
     )
 
 if __name__ == "__main__":
