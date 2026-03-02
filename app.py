@@ -6,6 +6,7 @@ from typing import Dict, List, Tuple, Optional
 import numpy as np
 import pandas as pd
 from flask import Flask, render_template, request, redirect, url_for
+from aif360.metrics import BinaryLabelDatasetMetric
 
 import matplotlib
 matplotlib.use("Agg") 
@@ -61,7 +62,7 @@ DATASETS: List[DatasetSpec] = [
 #for fast lookup by key
 DATASET_MAP: Dict[str, DatasetSpec] = {d.key: d for d in DATASETS}
 
-# some herlpers 
+# some helpers 
 def aif360_to_df(ds) -> pd.DataFrame:
     df = pd.DataFrame(ds.features, columns=list(ds.feature_names))
     df["_label"] = ds.labels.ravel()
@@ -179,6 +180,66 @@ def plot_sensitive_group_sizes(df: pd.DataFrame, sens_attr: str, out_path: str) 
     plt.close()
 
 
+# Fairnes Meterics Helpers
+
+METRIC_OPTIONS = [ #only for DataLevel
+    ("stat_parity", "Statistical Parity Difference"),
+    ("disp_impact", "Disparate Impact"),
+    ("mean_diff", "Mean Difference"),
+    ("base_rate_u", "Base Rate (Unprivileged)"),
+    ("base_rate_p", "Base Rate (Privileged)"),
+    ("base_rate_diff", "Base Rate Difference (U - P)"),
+]
+
+def get_attr_values(df: pd.DataFrame, attr: str) -> List[float]:
+    vals = sorted(pd.unique(df[attr].dropna()))
+    # cast to python scalars
+    return [float(v) for v in vals]
+
+def compute_dataset_fairness_metrics(ds, df: pd.DataFrame, sens_attr: str, priv_value: float, selected_metric_keys: List[str]) -> Dict[str, float]:
+    """
+    Dataset-level fairness metrics on true labels 
+    """
+    values = get_attr_values(df, sens_attr)
+    if priv_value not in values:
+        raise ValueError(f"priv_value={priv_value} not in values for {sens_attr}: {values}")
+
+
+    unpriv_values = [v for v in values if v != priv_value]
+  
+    unprivileged_groups = [{sens_attr: v} for v in unpriv_values]
+    privileged_groups = [{sens_attr: priv_value}]
+
+    m = BinaryLabelDatasetMetric(
+        ds,
+        unprivileged_groups=unprivileged_groups,
+        privileged_groups=privileged_groups
+    )
+
+    out: Dict[str, float] = {}
+
+    # AIF360 returns floats; keep them raw for display
+    for key in selected_metric_keys:
+        if key == "stat_parity":
+            out[key] = float(m.statistical_parity_difference())
+        elif key == "disp_impact":
+            out[key] = float(m.disparate_impact())
+        elif key == "mean_diff":
+            out[key] = float(m.mean_difference())
+        elif key == "base_rate_u":
+            out[key] = float(m.base_rate(privileged=False))
+        elif key == "base_rate_p":
+            out[key] = float(m.base_rate(privileged=True))
+        elif key == "base_rate_diff":
+            br_u = float(m.base_rate(privileged=False))
+            br_p = float(m.base_rate(privileged=True))
+            out[key] = float(br_u - br_p)
+
+    return out
+
+def metric_label(metric_key: str) -> str:
+    return dict(METRIC_OPTIONS).get(metric_key, metric_key)
+
 # Flask routes
 
 @app.route("/", methods=["GET"])
@@ -198,7 +259,7 @@ def dataset_view():
 
     sensitiv_attrs = infer_sensitive_attributes(ds)
   
-
+    
     hists_chart = safe_plot_filename("feature_hists")
     hists_chart_path = os.path.join(CHART_DIR, hists_chart)
     plot_single_hist(df, hists_chart_path, top_k=6)
@@ -206,6 +267,9 @@ def dataset_view():
 
     group_sizes_chart = None
     default_sens = sensitiv_attrs[0] if sensitiv_attrs else None
+
+    
+
     sens_chart = None
     if default_sens:
         group_sizes_chart = safe_plot_filename("sens_groupsizes")
@@ -241,13 +305,15 @@ def dataset_view():
         selected_sens=default_sens,
         label_chart=charts["labeldist"],
         sens_chart=(f"charts/{sens_chart}" if sens_chart else None),
-
         feature_hists_chart=f"charts/{hists_chart}",
         sens_groupsizes_chart=(f"charts/{group_sizes_chart}" if group_sizes_chart else None),
     )
 
 @app.route("/analyze", methods=["POST"])
 def analyze():
+    
+    priv_value_raw = request.form.get("priv_value")
+  
     key = request.form.get("dataset_key")
     sens_attr = request.form.get("sens_attr")
 
@@ -287,6 +353,19 @@ def analyze():
             df, sens_attr, favorable_value, os.path.join(CHART_DIR, sens_chart)
         )
 
+
+    metric_results = None
+    attr_values = []
+    priv_value = None
+
+    if sens_attr and sens_attr in df.columns:
+        attr_values = get_attr_values(df, sens_attr)
+        if priv_value_raw is not None and priv_value_raw != "":
+            priv_value = float(priv_value_raw)
+        else:
+            priv_value = attr_values[-1] if attr_values else None
+
+     
     return render_template(
         "dataset.html",
         dataset_key=key,
@@ -302,7 +381,85 @@ def analyze():
   
         feature_hists_chart=f"charts/{hists_chart}",
         sens_groupsizes_chart=(f"charts/{group_sizes_chart}" if group_sizes_chart else None),
+        metric_options=METRIC_OPTIONS,
+        selected_metrics=selected_metrics,
+        metric_results=metric_results,
+        attr_values=attr_values,
+        priv_value=priv_value,
     )
+
+@app.route("/metrics", methods=["GET"])
+def metrics_view():
+    key = request.args.get("key")
+    if not key or key not in DATASET_MAP:
+        return redirect(url_for("index"))
+
+    spec = DATASET_MAP[key]
+    ds = spec.loader()
+    df = aif360_to_df(ds)
+
+    sens_attrs = infer_sensitive_attributes(ds)
+    default_sens = sens_attrs[0] if sens_attrs else None
+
+    attr_values = get_attr_values(df, default_sens) if default_sens else []
+    default_priv_value = attr_values[-1] if attr_values else None
+
+    return render_template(
+        "metrics.html",
+        dataset_key=key,
+        dataset_label=spec.label,
+        sens_attrs=sens_attrs,
+        selected_sens=default_sens,
+        attr_values=attr_values,
+        priv_value=default_priv_value,
+        metric_options=METRIC_OPTIONS,
+        selected_metrics=[],
+        metric_results=None,
+    )
+@app.route("/metrics/run", methods=["POST"])
+def metrics_run():
+    key = request.form.get("dataset_key")
+    sens_attr = request.form.get("sens_attr")
+    priv_value_raw = request.form.get("priv_value")
+    selected_metrics = request.form.getlist("metrics")
+
+    if not key or key not in DATASET_MAP:
+        return redirect(url_for("index"))
+
+    spec = DATASET_MAP[key]
+    ds = spec.loader()
+    df = aif360_to_df(ds)
+
+    sens_attrs = infer_sensitive_attributes(ds)
+
+    attr_values = get_attr_values(df, sens_attr) if sens_attr and sens_attr in df.columns else []
+    priv_value = float(priv_value_raw) if priv_value_raw not in (None, "") else (attr_values[-1] if attr_values else None)
+
+    metric_results = None
+    if sens_attr and sens_attr in df.columns and priv_value is not None and selected_metrics:
+        metric_results = compute_dataset_fairness_metrics(
+            ds=ds,
+            df=df,
+            sens_attr=sens_attr,
+            priv_value=priv_value,
+            selected_metric_keys=selected_metrics
+        )
+
+    return render_template(
+        "metrics.html",
+        dataset_key=key,
+        dataset_label=spec.label,
+        sens_attrs=sens_attrs,
+        selected_sens=sens_attr,
+        attr_values=attr_values,
+        priv_value=priv_value,
+        metric_options=METRIC_OPTIONS,
+        selected_metrics=selected_metrics,
+        metric_results=metric_results,
+    )
+
+
+
 
 if __name__ == "__main__":
     app.run(debug=True)

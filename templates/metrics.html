@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Fairness measurements - {{ dataset_label }}</title>
+</head>
+<body>
+  <p><a href="{{ url_for('dataset_view', key=dataset_key) }}">← Back to dataset</a></p>
+
+  <h1>Fairness measurements (dataset-level)</h1>
+  <p><b>{{ dataset_label }}</b></p>
+
+  <form method="POST" action="{{ url_for('metrics_run') }}">
+    <input type="hidden" name="dataset_key" value="{{ dataset_key }}"/>
+
+    <label for="sens_attr">Sensitive attribute:</label>
+    <select name="sens_attr" id="sens_attr">
+      {% for s in sens_attrs %}
+        <option value="{{ s }}" {% if s == selected_sens %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="priv_value" style="margin-left:12px;">Privileged value:</label>
+    <select name="priv_value" id="priv_value">
+      {% for v in attr_values %}
+        <option value="{{ v }}" {% if priv_value is not none and v == priv_value %}selected{% endif %}>{{ v }}</option>
+      {% endfor %}
+    </select>
+
+    <h3>Pick metrics</h3>
+    {% for key, label in metric_options %}
+      <label style="display:block;">
+        <input type="checkbox" name="metrics" value="{{ key }}"
+               {% if selected_metrics and key in selected_metrics %}checked{% endif %}>
+        {{ label }}
+      </label>
+    {% endfor %}
+
+    <button type="submit">Run metrics</button>
+  </form>
+
+  {% if metric_results %}
+    <h2>Results</h2>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <tr><th>Metric</th><th>Value</th></tr>
+      {% for k, v in metric_results.items() %}
+        <tr>
+          <td>{{ dict(metric_options).get(k, k) }}</td>
+          <td>{{ "%.6f"|format(v) }}</td>
+        </tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+
+</body>
+</html>

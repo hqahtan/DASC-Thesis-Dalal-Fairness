@@ -24,7 +24,11 @@
   <h3>Feature distributions </h3>
   <img src="{{ url_for('static', filename=feature_hists_chart) }}" style="max-width:900px;">
 </div>
-
+<p>
+  <a href="{{ url_for('metrics_view', key=dataset_key) }}">
+    <button type="button">Continue to fairness measurements →</button>
+  </a>
+</p>
 
 
 {% if sens_groupsizes_chart %}
@@ -57,5 +61,16 @@
       {% endif %}
     {% endif %}
   </div>
+
+
+  <div>
+  <h3>Feature distributions </h3>
+  <img src="{{ url_for('static', filename=feature_hists_chart) }}" style="max-width:900px;">
+</div>
+<p>
+  <a href="{{ url_for('metrics_view', key=dataset_key) }}">
+    <button type="button">Continue to fairness measurements →</button>
+  </a>
+</p>
 </body>
 </html>
