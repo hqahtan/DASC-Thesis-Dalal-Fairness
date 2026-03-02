@@ -29,7 +29,7 @@ conda-env/
 # Data 
 # =========================
 data/
-
+static/charts/
 
 # =========================
 # Models & artifacts
