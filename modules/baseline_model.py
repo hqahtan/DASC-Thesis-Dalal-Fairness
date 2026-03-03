@@ -66,13 +66,11 @@ def compute_model_fairness_metrics(
     out: Dict[str, float] = {}
 
     for key in selected_metric_keys:
-        if key == "tpr_diff":
-            out[key] = float(cm.true_positive_rate_difference())
-        elif key == "fpr_diff":
-            out[key] = float(cm.false_positive_rate_difference())
-        elif key == "eod":
+     
+        if key == "eod":
             out[key] = float(cm.equalized_odds_difference())
-        elif key == "avg_odds":
-            out[key] = float(cm.average_odds_difference())
-
+        elif key == "spd":
+            out[key] = float(cm.statistical_parity_difference())
+        elif key == "di":
+            out[key] = float(cm.disparate_impact())
     return out
