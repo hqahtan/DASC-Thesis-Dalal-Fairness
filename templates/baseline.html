@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Baseline model - {{ dataset_label }}</title>
+</head>
+<body>
+
+  <p><a href="{{ url_for('dataset_view', key=dataset_key) }}">← Back to dataset</a></p>
+
+  <h1>Baseline model training & evaluation</h1>
+  <p><b>{{ dataset_label }}</b></p>
+
+  <form method="POST" action="{{ url_for('baseline_run') }}">
+    <input type="hidden" name="dataset_key" value="{{ dataset_key }}"/>
+
+    <label>Sensitive attribute:</label>
+    <select name="sens_attr">
+      {% for s in sens_attrs %}
+        <option value="{{ s }}" {% if s == selected_sens %}selected{% endif %}>
+          {{ s }}
+        </option>
+      {% endfor %}
+    </select>
+
+    <label style="margin-left:10px;">Privileged value:</label>
+    <select name="priv_value">
+      {% for v in attr_values %}
+        <option value="{{ v }}" {% if priv_value is not none and v == priv_value %}selected{% endif %}>
+          {{ v }}
+        </option>
+      {% endfor %}
+    </select>
+
+    <h3>Model level fairness metrics</h3>
+
+    {% for key, label in fairness_options %}
+      <label style="display:block;">
+        <input type="checkbox"
+               name="fairness_metrics"
+               value="{{ key }}"
+               {% if selected_fairness and key in selected_fairness %}checked{% endif %}>
+        {{ label }}
+      </label>
+    {% endfor %}
+
+    <button type="submit">Train baseline & evaluate</button>
+  </form>
+
+  {% if accuracy is not none %}
+    <h2>Baseline Model Results</h2>
+    <p><b>Accuracy:</b> {{ "%.4f"|format(accuracy) }}</p>
+  {% endif %}
+
+  {% if fairness_results %}
+    <h2>Model Fairness Results</h2>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <tr>
+        <th>Metric</th>
+        <th>Value</th>
+      </tr>
+      {% for k, v in fairness_results.items() %}
+      <tr>
+        <td>{{ dict(fairness_options).get(k, k) }}</td>
+        <td>{{ "%.6f"|format(v) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+
+</body>
+</html>
