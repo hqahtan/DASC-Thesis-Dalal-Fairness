@@ -20,10 +20,7 @@
 
 
 
-<div>
-  <h3>Feature distributions </h3>
-  <img src="{{ url_for('static', filename=feature_hists_chart) }}" style="max-width:900px;">
-</div>
+
 <p>
   <a href="{{ url_for('metrics_view', key=dataset_key) }}">
     <button type="button">Continue to fairness measurements →</button>
@@ -67,10 +64,121 @@
   <h3>Feature distributions </h3>
   <img src="{{ url_for('static', filename=feature_hists_chart) }}" style="max-width:900px;">
 </div>
+<h2>Fairness dashboard summary</h2>
+
+{% if sens_attrs|length >= 2 %}
+<form method="POST" action="{{ url_for('analyze') }}">
+  <input type="hidden" name="dataset_key" value="{{ dataset_key }}"/>
+
+  {% if selected_sens %}
+    <input type="hidden" name="sens_attr" value="{{ selected_sens }}"/>
+  {% endif %}
+
+  <label for="summary_attr_1">Sensitive attribute 1:</label>
+  <select name="summary_attr_1" id="summary_attr_1">
+    {% for s in sens_attrs %}
+      <option value="{{ s }}" {% if s == summary_attr_1 %}selected{% endif %}>{{ s }}</option>
+    {% endfor %}
+  </select>
+
+  <label for="summary_attr_2" style="margin-left:12px;">Sensitive attribute 2:</label>
+  <select name="summary_attr_2" id="summary_attr_2">
+    {% for s in sens_attrs %}
+      <option value="{{ s }}" {% if s == summary_attr_2 %}selected{% endif %}>{{ s }}</option>
+    {% endfor %}
+  </select>
+
+  <button type="submit">Update summary</button>
+</form>
+{% endif %}
+
+{% if summary_info %}
+  {% if summary_info.error %}
+    <p>{{ summary_info.error }}</p>
+  {% else %}
+    <table border="1" cellpadding="6" cellspacing="0">
+      <tr>
+        <th>Item</th>
+        <th>Value</th>
+      </tr>
+      <tr>
+        <td>Sensitive attributes used</td>
+        <td>{{ summary_info.sens_attrs|join(", ") }}</td>
+      </tr>
+      <tr>
+        <td>Most affected group combination</td>
+        <td>{{ summary_info.disadvantaged_group }}</td>
+      </tr>
+      <tr>
+        <td>Most privileged group combination</td>
+        <td>{{ summary_info.privileged_group }}</td>
+      </tr>
+      <tr>
+        <td>Base Rate (most affected)</td>
+        <td>{{ "%.6f"|format(summary_info.base_rate_unpriv) }}</td>
+      </tr>
+      <tr>
+        <td>Base Rate (most privileged)</td>
+        <td>{{ "%.6f"|format(summary_info.base_rate_priv) }}</td>
+      </tr>
+      <tr>
+        <td>Statistical Parity Difference</td>
+        <td>{{ "%.6f"|format(summary_info.stat_parity) }}</td>
+      </tr>
+      <tr>
+        <td>Disparate Impact</td>
+        <td>{{ "%.6f"|format(summary_info.disparate_impact) }}</td>
+      </tr>
+    
+      <tr>
+        <td>Most affected metric</td>
+        <td>{{ summary_info.main_metric }} ({{ "%.6f"|format(summary_info.main_value) }})</td>
+      </tr>
+      <tr>
+        <td>Suggested mitigation</td>
+        <td>{{ summary_info.recommendation }}</td>
+      </tr>
+    </table>
+
+ 
+  {% endif %}
+{% endif %}
 <p>
   <a href="{{ url_for('metrics_view', key=dataset_key) }}">
     <button type="button">Continue to fairness measurements →</button>
   </a>
 </p>
+
+<p>
+  <a href="{{ url_for('baseline_view', key=dataset_key) }}">
+    <button type="button">Continue to baseline model →</button>
+  </a>
+</p>
+
+
+<!-- templates/dataset.html button -->
+
+<p>
+  <a href="{{ url_for('mitigation_view', key=dataset_key) }}">
+    <button type="button">Continue to bias mitigation →</button>
+  </a>
+</p>
+<p>
+  <a href="{{ url_for('shap_view', key=dataset_key) }}">
+    <button type="button">Continue to SHAP explanation →</button>
+  </a>
+</p>
+
+<p>
+  <a href="{{ url_for('disparity_view', key=dataset_key) }}">
+    <button type="button">Continue to disparity explanation →</button>
+  </a>
+</p>
+<p>
+  <a href="{{ url_for('group_compare_view', key=dataset_key) }}">
+    <button type="button">Continue to group comparison explanation →</button>
+  </a>
+</p>
+
 </body>
 </html>
