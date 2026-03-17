@@ -1,0 +1,174 @@
+<!-- templates/explain_group_compare.html -->
+
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Combined Disparity Explanation - {{ dataset_label }}</title>
+</head>
+<body>
+  <p><a href="{{ url_for('dataset_view', key=dataset_key) }}">← Back to dataset</a></p>
+
+  <h1>Combined Disparity Explanation</h1>
+  <p><b>{{ dataset_label }}</b></p>
+
+  <form method="POST" action="{{ url_for('group_compare_run') }}">
+    <input type="hidden" name="dataset_key" value="{{ dataset_key }}"/>
+
+    <label>Sensitive attribute:</label>
+    <select name="sens_attr">
+      {% for s in sens_attrs %}
+        <option value="{{ s }}" {% if s == selected_sens %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+
+    <button type="submit">Run explanation</button>
+  </form>
+
+  {% if compare_results %}
+    <h2>1. Group feature comparison</h2>
+    {% if compare_results.comparison_chart %}
+      <img src="{{ url_for('static', filename=compare_results.comparison_chart) }}" style="max-width:1000px;">
+    {% endif %}
+
+    <h3>Feature disparity summary</h3>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <tr>
+        <th>Feature</th>
+        <th>Highest group</th>
+        <th>Lowest group</th>
+        <th>Gap</th>
+      </tr>
+      {% for row in compare_results.top_features %}
+      <tr>
+        <td>{{ row.feature }}</td>
+        <td>{{ row.highest_group }}</td>
+        <td>{{ row.lowest_group }}</td>
+        <td>{{ "%.6f"|format(row.gap) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+
+    <h2>2: Explained vs unexplained disparity</h2>
+
+    {% if compare_results.decomp_results %}
+      {% if compare_results.decomp_results.error %}
+        <p>{{ compare_results.decomp_results.error }}</p>
+      {% else %}
+        <table border="1" cellpadding="6" cellspacing="0">
+          <tr>
+            <th>Item</th>
+            <th>Value</th>
+          </tr>
+          <tr>
+            <td>Reference groups</td>
+            <td>{{ compare_results.decomp_results.group_a }} vs {{ compare_results.decomp_results.group_b }}</td>
+          </tr>
+          <tr>
+            <td>Total outcome gap</td>
+            <td>{{ "%.6f"|format(compare_results.decomp_results.total_gap) }}</td>
+          </tr>
+          <tr>
+            <td>Explained gap</td>
+            <td>{{ "%.6f"|format(compare_results.decomp_results.explained_gap) }}</td>
+          </tr>
+          <tr>
+            <td>Unexplained gap</td>
+            <td>{{ "%.6f"|format(compare_results.decomp_results.unexplained_gap) }}</td>
+          </tr>
+        </table>
+
+        <h3>Top explained contributors</h3>
+        <table border="1" cellpadding="6" cellspacing="0">
+          <tr>
+            <th>Feature</th>
+            <th>Contribution to explained gap</th>
+          </tr>
+          {% for row in compare_results.decomp_results.top_explained_features %}
+          <tr>
+            <td>{{ row.feature }}</td>
+            <td>{{ "%.6f"|format(row.contribution) }}</td>
+          </tr>
+          {% endfor %}
+        </table>
+
+      
+      {% endif %}
+    {% endif %}
+    <h2>3) Model disparity explanation (contrastive SHAP)</h2>
+    {% if compare_results.shap_gap_chart %}
+      <img src="{{ url_for('static', filename=compare_results.shap_gap_chart) }}" style="max-width:1000px;">
+    {% endif %}
+<h2>4) Counterfactual Fairness Check</h2>
+
+{% if compare_results.counterfactual_results %}
+
+<table border="1" cellpadding="6" cellspacing="0">
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+
+<tr>
+<td>Groups tested</td>
+<td>
+{{ compare_results.counterfactual_results.group_a }}
+vs
+{{ compare_results.counterfactual_results.group_b }}
+</td>
+</tr>
+
+<tr>
+<td>Profiles evaluated</td>
+<td>{{ compare_results.counterfactual_results.sample_size }}</td>
+</tr>
+
+<tr>
+<td>Prediction flips</td>
+<td>{{ compare_results.counterfactual_results.flip_count }}</td>
+</tr>
+
+<tr>
+<td>Flip rate</td>
+<td>{{ "%.4f"|format(compare_results.counterfactual_results.flip_rate) }}</td>
+</tr>
+
+</table>
+
+<p>
+<b>Interpretation:</b><br>
+
+A counterfactual test checks whether a prediction changes when only the protected attribute is modified while keeping all other features the same.
+</p>
+
+<p>
+If the flip rate is <b>very low</b>, the model’s predictions appear largely independent of the protected attribute.
+</p>
+
+<p>
+If the flip rate is <b>high</b>, predictions are sensitive to the protected attribute, which may indicate a stronger fairness concern.
+</p>
+
+{% endif %}
+    <h3>SHAP disparity summary</h3>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <tr>
+        <th>Feature</th>
+        <th>Highest group contribution</th>
+        <th>Lowest group contribution</th>
+        <th>SHAP gap</th>
+      </tr>
+      {% for row in compare_results.shap_gap_features %}
+      <tr>
+        <td>{{ row.feature }}</td>
+        <td>{{ row.highest_group }}</td>
+        <td>{{ row.lowest_group }}</td>
+        <td>{{ "%.6f"|format(row.gap) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+
+  
+</body>
+</html>
