@@ -1,0 +1,93 @@
+<!-- templates/mitigation.html -->
+
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Bias mitigation - {{ dataset_label }}</title>
+</head>
+<body>
+
+  <p><a href="{{ url_for('dataset_view', key=dataset_key) }}">← Back to dataset</a></p>
+
+  <h1>Bias Mitigation</h1>
+  <p><b>{{ dataset_label }}</b></p>
+
+  <form method="POST" action="{{ url_for('mitigation_run') }}">
+    <input type="hidden" name="dataset_key" value="{{ dataset_key }}"/>
+
+    <label>Sensitive attribute:</label>
+    <select name="sens_attr">
+      {% for s in sens_attrs %}
+        <option value="{{ s }}" {% if s == selected_sens %}selected{% endif %}>
+          {{ s }}
+        </option>
+      {% endfor %}
+    </select>
+
+    <label style="margin-left:10px;">ε threshold:</label>
+    <input type="number" step="0.01" name="eps_value" value="{{ eps_value }}" style="width:90px;">
+
+    <h3>Select mitigation techniques</h3>
+    {% for key, label in mitigation_options %}
+      <label style="display:block;">
+        <input type="checkbox"
+               name="techniques"
+               value="{{ key }}"
+               {% if selected_techniques and key in selected_techniques %}checked{% endif %}>
+        {{ label }}
+      </label>
+    {% endfor %}
+
+    <button type="submit">Run mitigation</button>
+  </form>
+
+  {% if mitigation_results %}
+    <h2>Mitigation Results</h2>
+
+    {% for method_name, row in mitigation_results.items() %}
+      <h3>{{ method_name }}</h3>
+      <table border="1" cellpadding="6" cellspacing="0">
+        <tr>
+          <th>Metric</th>
+          <th>Value</th>
+        </tr>
+        {% for metric_name, metric_value in row.items() %}
+        <tr>
+          <td>{{ metric_name }}</td>
+          <td>
+            {% if metric_value is number %}
+              {{ "%.4f"|format(metric_value) }}
+            {% else %}
+              {{ metric_value }}
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      <br>
+    {% endfor %}
+  {% endif %}
+<!-- <p>
+  <a href="{{ url_for('mitigation_audit_view', key=dataset_key) }}">
+    <button type="button">Audit mitigation changes by explainability label →</button>
+  </a>
+</p>
+<p>
+  <a href="{{ url_for('selective_exclude_view', key=dataset_key) }}">
+    <button type="button">Selective mitigation: exclude Explainable →</button>
+  </a>
+</p>
+
+<p>
+  <a href="{{ url_for('selective_weighted_view', key=dataset_key) }}">
+    <button type="button">Selective mitigation: downweight Explainable →</button>
+  </a>
+</p>
+<p>
+  <a href="{{ url_for('hybrid_option_a_view', key=dataset_key) }}">
+    <button type="button">Hybrid mitigation Option A (all algorithms) →</button>
+  </a>
+</p> -->
+</body>
+</html>
