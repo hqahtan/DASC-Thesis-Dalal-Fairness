@@ -12,6 +12,7 @@ ipykernel>=6.25
 
 # Fairness 
 aif360>=0.6.1
+statsmodels
 
 # Explainability 
 aix360>=0.3.0
@@ -23,6 +24,8 @@ lime>=0.2.0.1
 # Utilities 
 tqdm>=4.66
 pyyaml>=6.0
+plotly
+flask-bootstrap
 
 # # Dev tooling 
 # pytest>=7.4
