@@ -1,0 +1,192 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Post-mitigation explainability - {{ dataset_label }}</title>
+</head>
+<body>
+
+  <p><a href="{{ url_for('mitigation_view', key=dataset_key) }}">← Back to mitigation</a></p>
+
+  <h1>Post-mitigation explainability</h1>
+  <p><b>{{ dataset_label }}</b></p>
+
+  <form method="POST" action="{{ url_for('mitigation_explain_run') }}">
+    <input type="hidden" name="dataset_key" value="{{ dataset_key }}"/>
+
+    <label>Sensitive attribute:</label>
+    <select name="sens_attr">
+      {% for s in sens_attrs %}
+        <option value="{{ s }}" {% if s == selected_sens %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+
+    <label style="margin-left:10px;">Mitigation method:</label>
+    <select name="mitigation_key">
+      {% for key, label in mitigation_options %}
+        <option value="{{ key }}" {% if key == selected_mitigation %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+
+    <label style="margin-left:10px;">Explainability method:</label>
+    <select name="explain_method">
+      {% for key, label in explainability_options %}
+        <option value="{{ key }}" {% if key == selected_explain_method %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+
+    <label style="margin-left:10px;">Threshold:</label>
+    <input type="number" step="0.01" name="threshold" value="{{ threshold }}" style="width:90px;">
+
+    <label style="margin-left:10px;">Feature limit:</label>
+    <input type="number" name="feature_limit" value="{{ feature_limit }}" style="width:80px;">
+
+    <label style="margin-left:10px;">Sensitive weight:</label>
+    <input type="number" step="0.1" name="sens_weight" value="{{ sens_weight }}" style="width:80px;">
+
+    <button type="submit">Generate report</button>
+  </form>
+
+  {% if result %}
+    <h2> Summary</h2>
+    <ul>
+      {% for line in result.narrative %}
+        <li>{{ line }}</li>
+      {% endfor %}
+    </ul>
+
+    <h2>Fairness before vs after mitigation</h2>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <tr>
+        <th>Metric</th>
+        <th>Baseline</th>
+        <th>Mitigated</th>
+        <th>Delta</th>
+      </tr>
+      {% for metric_name, before_value in result.fairness_comparison.before.items() %}
+      <tr>
+        <td>{{ metric_name }}</td>
+        <td>{{ "%.4f"|format(before_value) if before_value is number else before_value }}</td>
+        <td>
+          {% set after_value = result.fairness_comparison.after[metric_name] %}
+          {{ "%.4f"|format(after_value) if after_value is number else after_value }}
+        </td>
+        <td>
+          {% set delta_value = result.fairness_comparison.delta[metric_name] %}
+          {{ "%.4f"|format(delta_value) if delta_value is number else delta_value }}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+
+    <h2>Prediction change summary</h2>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <tr><td>Total test rows</td><td>{{ result.change_summary.n_total }}</td></tr>
+      <tr><td>Changed predictions</td><td>{{ result.change_summary.n_changed }}</td></tr>
+      <tr><td>Change rate</td><td>{{ "%.4f"|format(result.change_summary.change_rate) }}</td></tr>
+      <tr><td>0 → 1 flips</td><td>{{ result.change_summary.flip_0_to_1 }}</td></tr>
+      <tr><td>1 → 0 flips</td><td>{{ result.change_summary.flip_1_to_0 }}</td></tr>
+    </table>
+
+    <h2>Group-level impact</h2>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <tr>
+        <th>Group</th>
+        <th>Count</th>
+        <th>Baseline positive rate</th>
+        <th>Mitigated positive rate</th>
+        <th>Rate delta</th>
+        <th>Changed rate</th>
+      </tr>
+      {% for row in result.group_summary %}
+      <tr>
+        <td>{{ row.group }}</td>
+        <td>{{ row.count }}</td>
+        <td>{{ "%.4f"|format(row.baseline_positive_rate) }}</td>
+        <td>{{ "%.4f"|format(row.mitigated_positive_rate) }}</td>
+        <td>{{ "%.4f"|format(row.rate_delta) }}</td>
+        <td>{{ "%.4f"|format(row.changed_rate) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+
+    {% if result.mitigation_debug %}
+      <h2>Mitigation diagnostics</h2>
+      <table border="1" cellpadding="6" cellspacing="0">
+        {% for key, value in result.mitigation_debug.items() %}
+        <tr>
+          <td>{{ key }}</td>
+          <td>{{ value }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% endif %}
+
+    {% if result.explanation_result %}
+      {% set exp = result.explanation_result %}
+      {% set visuals = result.visuals %}
+
+      <h2>Fairness explanation</h2>
+
+      <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:20px;">
+        <div style="border:1px solid #ccc; padding:12px; min-width:180px;">
+          <h4>Average causal gap</h4>
+          <p style="font-size:22px;"><b>{{ "%.4f"|format(exp.mean_gap) }}</b></p>
+        </div>
+
+        <div style="border:1px solid #ccc; padding:12px; min-width:180px;">
+          <h4>Maximum causal gap</h4>
+          <p style="font-size:22px;"><b>{{ "%.4f"|format(exp.max_gap) }}</b></p>
+        </div>
+
+        <div style="border:1px solid #ccc; padding:12px; min-width:180px;">
+          <h4>Flip rate</h4>
+          <p style="font-size:22px;"><b>{{ "%.2f"|format(exp.flip_rate * 100) }}%</b></p>
+        </div>
+
+        <div style="border:1px solid #ccc; padding:12px; min-width:180px;">
+          <h4>Explainable cases</h4>
+          <p style="font-size:22px;">
+            <b>{{ exp.label_counts["Explainable"] if "Explainable" in exp.label_counts else 0 }}</b>
+          </p>
+        </div>
+      </div>
+
+      <p>
+        This section shows how sensitive the model predictions are to counterfactual changes in
+        <b>{{ exp.sens_attr }}</b>.
+      </p>
+
+   
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
+        {% if visuals.gap_hist %}
+          <div>
+            <h3>Causal gap distribution</h3>
+            {{ visuals.gap_hist|safe }}
+          </div>
+        {% endif %}
+
+        {% if visuals.label_donut %}
+          <div>
+            <h3>Explainability labels</h3>
+            {{ visuals.label_donut|safe }}
+          </div>
+        {% endif %}
+      </div>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:20px;">
+        {% if visuals.scatter %}
+          <div>
+            <h3>Actual vs counterfactual predictions</h3>
+            {{ visuals.scatter|safe }}
+          </div>
+        {% endif %}
+
+
+      </div>
+    {% endif %}
+  {% endif %}
+
+</body>
+</html>
