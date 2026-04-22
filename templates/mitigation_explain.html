@@ -44,7 +44,16 @@
     <label style="margin-left:10px;">Sensitive weight:</label>
     <input type="number" step="0.1" name="sens_weight" value="{{ sens_weight }}" style="width:80px;">
 
-    <button type="submit">Generate report</button>
+    
+
+      <label style="margin-left:10px;">Feature attribution:</label>
+<select name="feature_attr_method">
+  <option value="none">None</option>
+  <option value="shap">SHAP</option>
+  <option value="lime">LIME</option>
+</select>
+<button type="submit">Generate report</button>
+
   </form>
 
   {% if result %}
@@ -187,6 +196,40 @@
       </div>
     {% endif %}
   {% endif %}
+
+
+
+{% if result.feature_attr_result %}
+  <h2>Feature attribution explanation</h2>
+
+  {% if result.feature_attr_result.method == "shap" %}
+    <p>
+      SHAP shows which original features contributed most to the mitigated predictions,
+      especially for the cases changed by mitigation.
+    </p>
+
+    {% if result.visuals.shap_global %}
+      <h3>Global SHAP importance</h3>
+      {{ result.visuals.shap_global|safe }}
+    {% endif %}
+
+    {% if result.visuals.shap_local %}
+      <h3>Local SHAP explanation</h3>
+      {{ result.visuals.shap_local|safe }}
+    {% endif %}
+  {% endif %}
+
+  {% if result.feature_attr_result.method == "lime" %}
+    <p>
+      LIME explains one changed case locally by showing which feature conditions pushed the prediction up or down.
+    </p>
+
+    {% if result.visuals.lime_local %}
+      <h3>Local LIME explanation</h3>
+      {{ result.visuals.lime_local|safe }}
+    {% endif %}
+  {% endif %}
+{% endif %}
 
 </body>
 </html>
