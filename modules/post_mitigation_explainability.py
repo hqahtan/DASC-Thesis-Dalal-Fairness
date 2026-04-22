@@ -18,6 +18,7 @@ from modules.explainability_causal_variants import (
     run_causal_gap_feature_strategy,
 )
 import shap
+from lime.lime_tabular import LimeTabularExplainer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
@@ -227,14 +228,22 @@ def run_post_mitigation_explainability(
             mitigation_key=mitigation_key,
             top_k=10,
         )
- 
+    elif feature_attr_method == "lime":
+        feature_attr_result = run_lime_surrogate_explanation(
+            ds=ds,
+            prot_attr=prot_attr,
+            mitigation_key=mitigation_key,
+            top_k=8,
+        )
+
     if feature_attr_result:
         if feature_attr_result.get("global_chart"):
             visuals["shap_global"] = feature_attr_result["global_chart"]
         if feature_attr_result.get("local_chart"):
             if feature_attr_result["method"] == "shap":
                 visuals["shap_local"] = feature_attr_result["local_chart"]
-  
+            elif feature_attr_result["method"] == "lime":
+                visuals["lime_local"] = feature_attr_result["local_chart"]
 
 
     return {
@@ -447,3 +456,46 @@ def run_shap_surrogate_explanation(
 
 
 
+def run_lime_surrogate_explanation(
+    ds,
+    prot_attr: str,
+    mitigation_key: str,
+    top_k: int = 8,
+):
+    surrogate, X_surrogate, audit_df = fit_surrogate_for_mitigated_predictions(
+        ds, prot_attr, mitigation_key
+    )
+
+    changed_idx = audit_df.index[audit_df["changed_by_mitigation"] == 1].tolist()
+    row_idx = changed_idx[0] if changed_idx else 0
+
+    lime_explainer = LimeTabularExplainer(
+        training_data=X_surrogate.values,
+        feature_names=list(X_surrogate.columns),
+        class_names=["Negative", "Positive"],
+        mode="classification",
+        discretize_continuous=True
+    )
+
+    exp = lime_explainer.explain_instance(
+        X_surrogate.iloc[row_idx].values,
+        surrogate.predict_proba,
+        num_features=top_k
+    )
+
+    lime_df = pd.DataFrame(exp.as_list(), columns=["feature", "weight"]).sort_values("weight")
+
+    fig_lime = px.bar(
+        lime_df,
+        x="weight",
+        y="feature",
+        orientation="h",
+        title="LIME: Local Explanation for One Changed Case"
+    )
+
+    return {
+        "method": "lime",
+        "row_index": int(row_idx),
+        "local_rules": exp.as_list(),
+        "local_chart": fig_lime.to_html(full_html=False, include_plotlyjs=False),
+    }
