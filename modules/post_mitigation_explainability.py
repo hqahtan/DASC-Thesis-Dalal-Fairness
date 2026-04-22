@@ -17,7 +17,10 @@ from modules.explainability_causal_variants import (
     run_causal_gap_neural_net,
     run_causal_gap_feature_strategy,
 )
-
+import shap
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
 
 # for better reporting 
 def summarize_prediction_changes(audit_df: pd.DataFrame) -> dict:
@@ -144,10 +147,13 @@ def run_post_mitigation_explainability(
     prot_attr: str,
     mitigation_key: str,
     explain_method: str = "logreg",
+    feature_attr_method: str = "none",
     chart_dir: str | None = None,
     threshold: float = 0.05,
     feature_limit: int = 12,
     sens_weight: float = 1.0,
+
+    
 ):
     
     X_train, X_test, y_train, y_test = get_mitigation_split(ds, prot_attr)
@@ -205,8 +211,32 @@ def run_post_mitigation_explainability(
         visuals.update(build_explainability_visuals(explanation_result))
 
     group_chart = build_group_impact_chart(group_summary)
+
+
     if group_chart:
         visuals["group_impact"] = group_chart
+
+
+
+    feature_attr_result = None
+
+    if feature_attr_method == "shap":
+        feature_attr_result = run_shap_surrogate_explanation(
+            ds=ds,
+            prot_attr=prot_attr,
+            mitigation_key=mitigation_key,
+            top_k=10,
+        )
+ 
+    if feature_attr_result:
+        if feature_attr_result.get("global_chart"):
+            visuals["shap_global"] = feature_attr_result["global_chart"]
+        if feature_attr_result.get("local_chart"):
+            if feature_attr_result["method"] == "shap":
+                visuals["shap_local"] = feature_attr_result["local_chart"]
+  
+
+
     return {
         "fairness_comparison": fairness_comparison,
         "change_summary": change_summary,
@@ -215,9 +245,9 @@ def run_post_mitigation_explainability(
         "audit_df_head": mitig["audit_df"].head(20).to_dict(orient="records"),
         "mitigation_debug": mitig.get("debug"),
         "explanation_result": explanation_result,
+        "feature_attr_result": feature_attr_result,
         "visuals": visuals,
-    }
-
+        }
 
 
 def build_explainability_visuals(exp: dict) -> dict:
@@ -309,4 +339,111 @@ def build_group_impact_chart(group_summary: list[dict]) -> str | None:
     )
 
     return fig.to_html(full_html=False, include_plotlyjs=False)
+
+
+def get_mitigation_audit_result(ds, prot_attr: str, mitigation_key: str):
+    if mitigation_key == "lfr":
+        return run_lfr_with_predictions(ds, prot_attr)
+    elif mitigation_key == "gsr":
+        return run_gsr_with_predictions(ds, prot_attr)
+    elif mitigation_key == "roc":
+        return run_roc_with_predictions(ds, prot_attr)
+    else:
+        raise ValueError(f"Unknown mitigation key: {mitigation_key}")
+
+
+def prepare_surrogate_features(X_df: pd.DataFrame) -> pd.DataFrame:
+    X = X_df.copy()
+    if isinstance(X.index, pd.MultiIndex):
+        X = X.reset_index()
+    return X.reset_index(drop=True)
+
+
+def fit_surrogate_for_mitigated_predictions(ds, prot_attr: str, mitigation_key: str):
+    X_train, X_test, y_train, y_test = get_mitigation_split(ds, prot_attr)
+    mitig = get_mitigation_audit_result(ds, prot_attr, mitigation_key)
+
+    X_surrogate = prepare_surrogate_features(X_test)
+    y_surrogate = mitig["audit_df"]["mitigated_pred"].astype(int).values #trained on the target mitigated predictions
+
+    surrogate = Pipeline([
+        ("scaler", StandardScaler()),
+        ("lr", LogisticRegression(max_iter=2000))
+    ])
+    surrogate.fit(X_surrogate, y_surrogate)
+
+    return surrogate, X_surrogate, mitig["audit_df"]
+
+
+def run_shap_surrogate_explanation(
+    ds,
+    prot_attr: str,
+    mitigation_key: str,
+    top_k: int = 10,
+    max_background: int = 100,
+    max_eval: int = 200,
+):
+    surrogate, X_surrogate, audit_df = fit_surrogate_for_mitigated_predictions(
+        ds, prot_attr, mitigation_key
+    )
+
+
+    # explain the chnaged predictions by mitigtion first 
+    changed_idx = audit_df.index[audit_df["changed_by_mitigation"] == 1].tolist()
+    if changed_idx:
+        eval_idx = changed_idx[:max_eval]
+    else:
+        eval_idx = list(range(min(len(X_surrogate), max_eval)))
+
+    X_eval = X_surrogate.iloc[eval_idx].copy()
+    X_bg = X_surrogate.sample(min(max_background, len(X_surrogate)), random_state=42)
+
+    def pred_fn(arr):
+        arr_df = pd.DataFrame(arr, columns=X_surrogate.columns)
+        return surrogate.predict_proba(arr_df)[:, 1]
+
+    explainer = shap.Explainer(pred_fn, X_bg)
+    shap_values = explainer(X_eval)
+
+    vals = np.asarray(shap_values.values)
+    if vals.ndim == 3:
+        vals = vals[:, :, 1]
+
+    mean_abs = pd.Series(
+        np.abs(vals).mean(axis=0),
+        index=X_surrogate.columns
+    ).sort_values(ascending=False)
+
+
+    # Global Shap feature importance plot
+    top_global = mean_abs.head(top_k).sort_values(ascending=True)
+    fig_global = px.bar(
+        x=top_global.values,
+        y=top_global.index,
+        orientation="h",
+        title="SHAP: Top Features Driving Mitigated Predictions"
+    )
+
+    #pick one strong case to explain locally ( large overall SHAP values across features )
+    local_idx = int(np.argmax(np.abs(vals).sum(axis=1))) if len(vals) else 0
+    local_series = pd.Series(vals[local_idx], index=X_surrogate.columns)
+    local_series = local_series.reindex(local_series.abs().sort_values(ascending=False).index).head(top_k)
+    local_plot = local_series.sort_values()
+
+    fig_local = px.bar(
+        x=local_plot.values,
+        y=local_plot.index,
+        orientation="h",
+        title="SHAP: Local Explanation for One Changed Case"
+    )
+
+    return {
+        "method": "shap",
+        "n_explained_cases": int(len(X_eval)),
+        "top_features": mean_abs.head(top_k).to_dict(),
+        "global_chart": fig_global.to_html(full_html=False, include_plotlyjs=False),
+        "local_chart": fig_local.to_html(full_html=False, include_plotlyjs=False),
+    }
+
+
 
