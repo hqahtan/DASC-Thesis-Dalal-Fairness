@@ -1,0 +1,211 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Feature Disparity Explanation : {{ dataset_label }}</title>
+
+  <style>
+    body { font-family: sans-serif; max-width: 1100px; margin: 0 auto; padding: 16px; }
+    table { border-collapse: collapse; margin-top: 12px; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 7px 10px; text-align: left; }
+    th { background: #f5f5f5; }
+    .badge {
+      display: inline-block; padding: 3px 10px; border-radius: 12px;
+      font-size: 0.82em; font-weight: bold; color: #fff;
+    }
+    .badge-proxy     { background: #e74c3c; }
+    .badge-problem   { background: #f39c12; }
+    .badge-justified { background: #2ecc71; color: #fff; }
+    .charts-row { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 16px; }
+    .charts-row > div { flex: 1; min-width: 380px; }
+    h2 { margin-top: 32px; }
+  </style>
+</head>
+<body>
+  <p><a href="{{ url_for('dataset_view', key=dataset_key) }}">← Back to dataset</a></p>
+
+  <h1>Feature Disparity Explanation</h1>
+  <p><b>{{ dataset_label }}</b></p>
+
+  <form method="POST" action="{{ url_for('disparity_run') }}">
+    <input type="hidden" name="dataset_key" value="{{ dataset_key }}"/>
+    <label>Sensitive attribute:</label>
+    <select name="sens_attr">
+      {% for s in sens_attrs %}
+        <option value="{{ s }}" {% if s == selected_sens %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+
+    <label style="margin-left:10px;">Causal explanation method:</label>
+<select name="causal_method">
+  {% for key, label in causal_options %}
+    <option value="{{ key }}" {% if key == selected_causal_method %}selected{% endif %}>
+      {{ label }}
+    </option>
+  {% endfor %}
+</select>
+
+<label style="margin-left:10px;">Threshold:</label>
+<input
+  type="number"
+  step="0.01"
+  name="threshold"
+  value="{{ threshold }}"
+  style="width:90px;"
+>
+
+<label style="margin-left:10px;">Feature limit:</label>
+<input
+  type="number"
+  name="feature_limit"
+  value="{{ feature_limit }}"
+  style="width:80px;"
+>
+
+<label style="margin-left:10px;">Sensitive weight:</label>
+<input
+  type="number"
+  step="0.1"
+  name="sens_weight"
+  value="{{ sens_weight }}"
+  style="width:80px;"
+>
+    <button type="submit">Run disparity explanation</button>
+  </form>
+
+  {% if disparity_results %}
+
+
+    <h2>Group Summary</h2>
+    <p>
+      How many people are in each group and favorable outcome rates of each of them. 
+  
+    </p>
+    <table>
+      <tr>
+        <th>Group ({{ selected_sens }})</th>
+        <th>Total count</th>
+        <th>Positive count</th>
+        <th>Positive rate</th>
+      </tr>
+      {% for row in disparity_results.group_outcome %}
+      <tr>
+        <td>{{ row.group }}</td>
+        <td>{{ row.count }}</td>
+        <td>{{ row.positive_count }}</td>
+        <td>{{ "%.4f"|format(row.positive_rate) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+
+
+
+    <h2>Top Disparity-Driving Features</h2>
+    <p>
+      Here each feature is classified based on how much it differs across groups. 
+
+    </p>
+    <table>
+      <tr>
+        <th>Feature</th>
+        <th>Mean gap</th>
+        <th>Label correlation</th>
+        <th>Proxy correlation</th>
+        {% for g in disparity_results.group_keys %}
+          <th>Group {{ g }} mean</th>
+        {% endfor %}
+        <th>Classification</th>
+      </tr>
+      {% for row in disparity_results.top_features %}
+      <tr>
+        <td>{{ row.feature }}</td>
+        <td>{{ "%.4f"|format(row.mean_gap) }}</td>
+        <td>{{ "%.4f"|format(row.label_corr) }}</td>
+        <td>{{ "%.4f"|format(row.proxy_corr) }}</td>
+        {% for g in disparity_results.group_keys %}
+          <td>{{ "%.4f"|format(row.group_means[g|string]) }}</td>
+        {% endfor %}
+        <td>
+          {% if row.classification == "Proxy Risk" %}
+            <span class="badge badge-proxy">Proxy Risk</span>
+          {% elif row.classification == "Potentially Problematic" %}
+            <span class="badge badge-problem">Potentially Problematic</span>
+          {% else %}
+            <span class="badge badge-justified">Justified</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+
+{% endif %}
+{% if causal_results %}
+  <h2>Causal Gap Explanation</h2>
+
+  <p>
+    This section checks whether model predictions change when only the sensitive
+    attribute <b>{{ causal_results.sens_attr }}</b> is counterfactually changed.
+    
+  </p>
+
+  <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:20px;">
+    <div style="border:1px solid #ccc; padding:12px; min-width:180px;">
+      <h4>Average causal gap</h4>
+      <p style="font-size:22px;">
+        <b>{{ "%.4f"|format(causal_results.mean_gap) }}</b>
+      </p>
+    </div>
+
+    <div style="border:1px solid #ccc; padding:12px; min-width:180px;">
+      <h4>Maximum causal gap</h4>
+      <p style="font-size:22px;">
+        <b>{{ "%.4f"|format(causal_results.max_gap) }}</b>
+      </p>
+    </div>
+
+    <div style="border:1px solid #ccc; padding:12px; min-width:180px;">
+      <h4>Flip rate</h4>
+      <p style="font-size:22px;">
+        <b>{{ "%.2f"|format(causal_results.flip_rate * 100) }}%</b>
+      </p>
+    </div>
+
+    <div style="border:1px solid #ccc; padding:12px; min-width:180px;">
+      <h4>Explainable cases</h4>
+      <p style="font-size:22px;">
+        <b>
+          {{ causal_results.label_counts["Explainable"]
+             if "Explainable" in causal_results.label_counts
+             else 0 }}
+        </b>
+      </p>
+    </div>
+  </div>
+
+  <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
+    {% if causal_visuals.gap_hist %}
+      <div>
+        <h3>Causal gap distribution</h3>
+        {{ causal_visuals.gap_hist | safe }}
+      </div>
+    {% endif %}
+
+    {% if causal_visuals.label_donut %}
+      <div>
+        <h3>Explainability labels</h3>
+        {{ causal_visuals.label_donut | safe }}
+      </div>
+    {% endif %}
+  </div>
+
+  {% if causal_visuals.scatter %}
+    <div style="margin-top:20px;">
+      <h3>Actual vs counterfactual predictions</h3>
+      {{ causal_visuals.scatter | safe }}
+    </div>
+  {% endif %}
+{% endif %}
+
+
+</body>
+</html>
