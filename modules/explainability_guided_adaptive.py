@@ -33,6 +33,7 @@ def gaps_to_weights(gaps: np.ndarray, strategy: str = "linear",
 
     gaps = np.asarray(gaps, dtype=float)
 
+    # scalling strategy
     if strategy == "linear":
         weights = gaps.copy()
     elif strategy == "sqrt":
@@ -52,7 +53,9 @@ def gaps_to_weights(gaps: np.ndarray, strategy: str = "linear",
 
 
 
-def get_train_causal_gaps(
+def get_train_causal_gaps( # it only get the gaps and labels for the training set, not the test set
+    X_train,
+    y_train,
     ds,
     prot_attr:     str,
     method:        str   = "logreg",
@@ -60,40 +63,39 @@ def get_train_causal_gaps(
     seed:          int   = 42,
     feature_limit: int   = 12,
     sens_weight:   float = 1.0,
-    test_size:     float = 0.3,
 ) -> pd.DataFrame:
 
 
 ## per row causal gap computation on training set
 
-    df = prepare_numeric_df(ds, prot_attr)
-    low_val, high_val = choose_flip_values(df, prot_attr)
+    df_full = prepare_numeric_df(ds, prot_attr)
+    low_val, high_val = choose_flip_values(df_full, prot_attr) # all are binanry but the the flip is both ways.
 
-    feature_cols = [c for c in df.columns if c != "_label"]
-    X = df[feature_cols].copy()
-    y = df["_label"].astype(int).values
+    X_tr = X_train.copy()
+    if isinstance(X_tr.index, pd.MultiIndex):
+        X_tr = X_tr.reset_index()
 
-    X_train, _, y_train, _ = train_test_split(
-        X, y, test_size=test_size, shuffle=False
-    )
+    X_tr = X_tr.select_dtypes(include=[np.number]).copy()
+    X_tr = X_tr.drop(columns=["_label"], errors="ignore")
+    y_tr = np.asarray(y_train).astype(int)
 
     if method == "logreg":
         model = fit_logreg_pipeline(random_state=seed)
-        model.fit(X_train, y_train)
+        model.fit(X_tr, y_tr)
         _, _, gaps = compute_counterfactual_gaps_for_model(
-            model, X_train, prot_attr, low_val, high_val
+            model, X_tr, prot_attr, low_val, high_val
         )
 
     elif method == "nn":
         model = fit_mlp_pipeline(random_state=seed)
-        model.fit(X_train, y_train)
+        model.fit(X_tr, y_tr)
         _, _, gaps = compute_counterfactual_gaps_for_model(
-            model, X_train, prot_attr, low_val, high_val
+            model, X_tr, prot_attr, low_val, high_val
         )
 
     elif method == "feature":
-        selected_cols = select_top_features(X_train, y_train, prot_attr, top_k=feature_limit)
-        X_tr_sel = X_train[selected_cols].copy()
+        selected_cols = select_top_features(X_tr, y_tr, prot_attr, top_k=feature_limit)
+        X_tr_sel = X_tr[selected_cols].copy()
 
 
         lv = low_val  * sens_weight if sens_weight != 1.0 else low_val
@@ -101,7 +103,7 @@ def get_train_causal_gaps(
         if sens_weight != 1.0:
             X_tr_sel[prot_attr] = X_tr_sel[prot_attr] * sens_weight
         model = fit_logreg_pipeline(random_state=seed)
-        model.fit(X_tr_sel, y_train)
+        model.fit(X_tr_sel, y_tr)
         _, _, gaps = compute_counterfactual_gaps_for_model(
             model, X_tr_sel, prot_attr, lv, hv
         )
@@ -112,7 +114,7 @@ def get_train_causal_gaps(
     labels = [label_from_gap(g, threshold) for g in gaps]
 
     return pd.DataFrame({
-        "row_id":               np.arange(len(y_train)),
+        "row_id":               np.arange(len(y_tr)),
         "causal_gap":           gaps,
         "explainability_label": labels,
     })
@@ -168,9 +170,10 @@ def _gsr_run(X_train, X_test, y_train, y_test, prot_attr,
 
         #the duplication counted based on the weights
         weights = np.asarray(sample_weights)
-        min_w   = weights.min()
-        repeat_counts = np.maximum(1, np.round(weights / min_w).astype(int))
-        indices = np.repeat(np.arange(len(X_tr)), repeat_counts)
+        min_w   = weights.min() 
+        repeat_counts = np.maximum(1, np.round(weights / min_w).astype(int)) # make sure it is reapted at least one
+        indices = np.repeat(np.arange(len(X_tr)), repeat_counts) # asign repated conunt for each incecs 
+
         X_tr = X_tr.iloc[indices].reset_index(drop=True)
         y_tr = pd.Series(
             np.asarray(y_tr)[indices],
@@ -277,6 +280,7 @@ def _adversarial_run(X_train, X_test, y_train, y_test, prot_attr,
         X_te = X_te.reset_index()
 
     def to_bld(X_s, y_s):
+        
         df = X_s.copy()
         df["label"] = np.asarray(y_s)
         return BinaryLabelDataset(
@@ -318,7 +322,7 @@ def _adversarial_run(X_train, X_test, y_train, y_test, prot_attr,
 
 
 
-def run_adaptive_weighted_comparison(
+def run_adaptive_weighted_comparison( # The main algorithm that runs the adaptive weighted comparison for all mitigation methods
     ds,
     prot_attr:      str,
     method:         str   = "logreg",
@@ -326,30 +330,37 @@ def run_adaptive_weighted_comparison(
     seed:           int   = 42,
     feature_limit:  int   = 12,
     sens_weight:    float = 1.0,
-    scale_strategy: str   = "linear",  
+    scale_strategy: str   = "linear",   # linear | sqrt | exponential
     exp_k:          float = 5.0,
     min_weight:     float = 0.1,
     test_size:      float = 0.3,
 ) -> dict:
- 
+
+    # Split
     X, y = dataset_to_xy(ds)
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=test_size, shuffle=False
     )
 
-    # causal gaps on training set
+    # Causal gaps on training set
     gap_df = get_train_causal_gaps(
-        ds=ds, prot_attr=prot_attr, method=method,
-        threshold=threshold, seed=seed,
-        feature_limit=feature_limit, sens_weight=sens_weight,
-        test_size=test_size,
+        X_train=X_train,
+        y_train=y_train,
+        prot_attr=prot_attr,
+        ds=ds,
+        method=method,
+        threshold=threshold,
+        seed=seed,
+        feature_limit=feature_limit,
+        sens_weight=sens_weight,
     )
     gaps          = np.array(gap_df["causal_gap"].values)
     sample_weights = gaps_to_weights(gaps, strategy=scale_strategy,
-                                     k=exp_k, min_weight=min_weight)
+                                     k=exp_k, min_weight=min_weight) # scalling applied  
+    
     label_counts  = gap_df["explainability_label"].value_counts().to_dict()
 
-  
+
     gap_stats = {
         "mean":   float(np.mean(gaps)),
         "median": float(np.median(gaps)),
@@ -371,7 +382,7 @@ def run_adaptive_weighted_comparison(
     ).astype("int64")
     baseline_summary = fairness_row(y_test, baseline_pred, prot_attr)
 
-    # All eight mitigation variantss
+    # 4. All eight mitigation variants (standard + adaptive for each method)
     lfr_std  = _lfr_run(X_train, X_test, y_train, y_test, prot_attr)
     lfr_wtd  = _lfr_run(X_train, X_test, y_train, y_test, prot_attr, sample_weights)
     gsr_std  = _gsr_run(X_train, X_test, y_train, y_test, prot_attr)
@@ -380,56 +391,67 @@ def run_adaptive_weighted_comparison(
     rw_wtd   = _reweighing_run(X_train, X_test, y_train, y_test, prot_attr, sample_weights)
     adv_std  = _adversarial_run(X_train, X_test, y_train, y_test, prot_attr)
     adv_wtd  = _adversarial_run(X_train, X_test, y_train, y_test, prot_attr, sample_weights)
-
-    def _fmt(s):
+    
+ 
+    def _fmt(s):  # formatting
         return {k: float(v) if isinstance(v, (float, np.floating)) else v
                 for k, v in s.items()}
 
     results = {
         "Baseline (no mitigation)":              _fmt(baseline_summary),
-        "LFR — Standard":                        _fmt(lfr_std["summary"]),
-        "LFR — Adaptive-Weighted":               _fmt(lfr_wtd["summary"]),
-        "GSR — Standard":                        _fmt(gsr_std["summary"]),
-        "GSR — Adaptive-Weighted":               _fmt(gsr_wtd["summary"]),
-        "Reweighing — Standard":                 _fmt(rw_std["summary"]),
-        "Reweighing — Adaptive-Weighted":        _fmt(rw_wtd["summary"]),
-        "AdversarialDebiasing — Standard":       _fmt(adv_std["summary"]),
-        "AdversarialDebiasing — Adaptive-Weighted": _fmt(adv_wtd["summary"]),
+        "LFR : Standard":                        _fmt(lfr_std["summary"]),
+        "LFR : Adaptive-Weighted":               _fmt(lfr_wtd["summary"]),
+        "GSR : Standard":                        _fmt(gsr_std["summary"]),
+        "GSR : Adaptive-Weighted":               _fmt(gsr_wtd["summary"]),
+        "Reweighing : Standard":                 _fmt(rw_std["summary"]),
+        "Reweighing : Adaptive-Weighted":        _fmt(rw_wtd["summary"]),
+        "AdversarialDebiasing : Standard":       _fmt(adv_std["summary"]),
+        "AdversarialDebiasing : Adaptive-Weighted": _fmt(adv_wtd["summary"]),
     }
 
-    # Deltas comp
-    metrics = ["DP (stat parity diff)", "DI (ratio)", "EO (eq opp diff)",
-               "EOdds (avg odds diff)", "Accuracy"]
+    # Deltas
+    metrics = ["SP (stat parity diff)", "DI (ratio)", "EO (eq opp diff)",
+               "EOdds (avg odds diff)", "Consistency",
+               "Accuracy", "Balanced Accuracy", "F1 Score"]
 
     def _delta(guided_key, std_key):
         deltas = {}
+        higher_is_better = ["DI (ratio)", "Consistency",
+                             "Accuracy", "Balanced Accuracy", "F1 Score"]
         for m in metrics:
-            if m in ["DI (ratio)", "Accuracy"]:
-                deltas[m] = results[guided_key][m] - results[std_key][m]
+            g_val = results[guided_key].get(m)
+            s_val = results[std_key].get(m)
+            if g_val is None or s_val is None:
+                deltas[m] = None
+            elif m in higher_is_better:
+                deltas[m] = g_val - s_val
             else:
-                deltas[m] = abs(results[std_key][m]) - abs(results[guided_key][m])
+                deltas[m] = abs(s_val) - abs(g_val) # to see the improvement in fairness metrics, we take the absolute difference and subtract guided from standard
         return deltas
 
-    delta_rows = [
+    delta_rows = [ # caculated per variants, the difference between the adaptive and standard mitigation methods
         {"label": "LFR Adaptive vs Standard",
-         "deltas": _delta("LFR — Adaptive-Weighted", "LFR — Standard")},
+         "deltas": _delta("LFR : Adaptive-Weighted", "LFR : Standard")},
         {"label": "GSR Adaptive vs Standard",
-         "deltas": _delta("GSR — Adaptive-Weighted", "GSR — Standard")},
+         "deltas": _delta("GSR : Adaptive-Weighted", "GSR : Standard")},
         {"label": "Reweighing Adaptive vs Standard",
-         "deltas": _delta("Reweighing — Adaptive-Weighted", "Reweighing — Standard")},
+         "deltas": _delta("Reweighing : Adaptive-Weighted", "Reweighing : Standard")},
         {"label": "AdversarialDebiasing Adaptive vs Standard",
-         "deltas": _delta("AdversarialDebiasing — Adaptive-Weighted", "AdversarialDebiasing — Standard")},
+         "deltas": _delta("AdversarialDebiasing : Adaptive-Weighted", "AdversarialDebiasing : Standard")},
     ]
 
-    # 6. Best per column
-    best_di  = max(r["DI (ratio)"] for r in results.values())
-    best_acc = max(r["Accuracy"]   for r in results.values())
+
+    best_di  = max(r["DI (ratio)"]        for r in results.values())
+    best_acc = max(r["Accuracy"]           for r in results.values())
+    best_bal = max(r["Balanced Accuracy"]  for r in results.values())
+    best_f1  = max(r["F1 Score"]           for r in results.values())
+    best_con = max((r["Consistency"] for r in results.values()
+                    if r.get("Consistency") is not None), default=None)
     best_fairness = {
         m: min(abs(r[m]) for r in results.values())
-        for m in ["DP (stat parity diff)", "EO (eq opp diff)", "EOdds (avg odds diff)"]
+        for m in ["SP (stat parity diff)", "EO (eq opp diff)", "EOdds (avg odds diff)"]
     }
 
- 
 
     return {
         "prot_attr":      prot_attr,
@@ -440,9 +462,15 @@ def run_adaptive_weighted_comparison(
         "gap_stats":      gap_stats,
         "results":        results,
         "delta_rows":     delta_rows,
-        "best_di":        best_di,
+       "best_di":        best_di,
         "best_acc":       best_acc,
+        "best_bal":       best_bal,
+        "best_f1":        best_f1,
+        "best_con":       best_con,
         "best_fairness":  best_fairness,
- 
+     
+
     }
+
+
 
