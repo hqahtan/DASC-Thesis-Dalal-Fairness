@@ -5,13 +5,16 @@ import pandas as pd
 
 from sklearn.model_selection import train_test_split, GridSearchCV
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, balanced_accuracy_score
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
 from sklearn import metrics as skm
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from aif360.sklearn.preprocessing import LearnedFairRepresentations
 from aif360.sklearn.inprocessing import GridSearchReduction
+from aif360.algorithms.preprocessing.reweighing import Reweighing
+from aif360.algorithms.inprocessing.adversarial_debiasing import AdversarialDebiasing
+
 from aif360.sklearn.metrics import (
     statistical_parity_difference,
     disparate_impact_ratio,
@@ -57,18 +60,45 @@ def to_binary_series(arr, favorable_label=1):
 
 
 def fairness_row(y_true, y_pred, prot_attr, favorable_label=1):
+    from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
+    from aif360.sklearn.metrics import (
+        statistical_parity_difference,
+        disparate_impact_ratio,
+        equal_opportunity_difference,
+        average_odds_difference,
+        consistency_score,
+    )
+
     y_true_bin = to_binary_series(y_true, favorable_label=favorable_label)
     y_pred_bin = to_binary_series(y_pred, favorable_label=favorable_label)
 
+    # Consistency needs the feature matrix, extract from MultiIndex
+    try:
+        X_for_consistency = y_true_bin.index.to_frame(index=False)
+        cons = float(consistency_score(X_for_consistency, y_pred_bin.values))
+    except Exception:
+        cons = None
+
     return {
-        "DP (stat parity diff)": statistical_parity_difference(y_true_bin, y_pred_bin, prot_attr=prot_attr),
-        "DI (ratio)": disparate_impact_ratio(y_true_bin, y_pred_bin, prot_attr=prot_attr),
-        "EO (eq opp diff)": equal_opportunity_difference(y_true_bin, y_pred_bin, prot_attr=prot_attr),
-        "EOdds (avg odds diff)": average_odds_difference(y_true_bin, y_pred_bin, prot_attr=prot_attr),
-        "Accuracy": accuracy_score(y_true_bin, y_pred_bin),
+        # fairness
+        "SP (stat parity diff)":  statistical_parity_difference(
+                                      y_true_bin, y_pred_bin, prot_attr=prot_attr),
+        "DI (ratio)":             disparate_impact_ratio(
+                                      y_true_bin, y_pred_bin, prot_attr=prot_attr),
+        "EO (eq opp diff)":       equal_opportunity_difference(
+                                      y_true_bin, y_pred_bin, prot_attr=prot_attr),
+        "EOdds (avg odds diff)":  average_odds_difference(
+                                      y_true_bin, y_pred_bin, prot_attr=prot_attr),
+        "Consistency":            cons,
+        # performance 
+        "Accuracy":               accuracy_score(y_true_bin, y_pred_bin),
+        "Balanced Accuracy":      balanced_accuracy_score(y_true_bin, y_pred_bin),
+        "F1 Score":               f1_score(y_true_bin, y_pred_bin, zero_division=0),
     }
 
+
 def to_bld_from_df(X_df, y_ser, prot_attr):
+    
     df = X_df.copy()
 
     if isinstance(df.index, pd.MultiIndex) and prot_attr in df.index.names:
@@ -247,22 +277,12 @@ def run_roc_on_split(
     score_valid = baseline_lr.predict_proba(X_valid)[:, 1]
     score_test = baseline_lr.predict_proba(X_test)[:, 1]
 
-    num_thresh = 100
-    class_thresh_arr = np.linspace(0.01, 0.99, num_thresh)
-    ba_arr = np.zeros(num_thresh)
-
-    for i, thr in enumerate(class_thresh_arr):
-        pred_valid = (score_valid >= thr).astype(int)
-        ba_arr[i] = balanced_accuracy_score(y_valid, pred_valid)
-
-    best_thr = class_thresh_arr[np.argmax(ba_arr)]
-
     bld_valid_true = to_bld_from_df(X_valid, y_valid, prot_attr)
 
     bld_valid_pred = bld_valid_true.copy(deepcopy=True)
     bld_valid_pred.scores = score_valid.reshape(-1, 1)
 
-    yhat_valid = (score_valid >= best_thr).astype(int)
+    yhat_valid = (score_valid >= 0.5).astype(int)
     bld_valid_pred.labels = yhat_valid.reshape(-1, 1)
 
     roc = RejectOptionClassification(
@@ -283,7 +303,7 @@ def run_roc_on_split(
     bld_test_pred = bld_test_true.copy(deepcopy=True)
     bld_test_pred.scores = score_test.reshape(-1, 1)
 
-    yhat_test = (score_test >= best_thr).astype(int)
+    yhat_test = (score_test >= 0.5).astype(int)
     bld_test_pred.labels = yhat_test.reshape(-1, 1)
 
     bld_test_transf = roc.predict(bld_test_pred)
@@ -293,7 +313,6 @@ def run_roc_on_split(
     )
 
     debug_info = prediction_debug_summary(y_test, yhat_roc_test, label_name=f"ROC_{prot_attr}")
-    debug_info["best_threshold"] = float(best_thr)
     debug_info["train_size"] = int(len(y_train))
     debug_info["test_size"] = int(len(y_test))
 
@@ -345,8 +364,14 @@ def run_selected_mitigations(ds, prot_attr: str, techniques: list[str]):
     if "lfr" in techniques:
         results["Pre: LFR"] = run_lfr_for_attr(ds, prot_attr)
 
+    if "reweighing" in techniques:
+        results["Pre: Reweighing"] = run_reweighing_for_attr(ds, prot_attr)["summary"]
+
     if "gsr" in techniques:
         results["In: GridSearchReduction"] = run_gsr_for_attr(ds, prot_attr)
+
+    if "adversarial" in techniques:
+            results["In: AdversarialDebiasing"] = run_adversarial_debiasing_for_attr(ds, prot_attr)["summary"]
 
     if "roc" in techniques:
         results["Post: RejectOptionClassification"] = run_roc_for_attr(ds, prot_attr)
@@ -472,7 +497,138 @@ def run_roc_with_predictions(ds, prot_attr: str,
         "audit_df": audit_df,
         "debug": mitig.get("debug"),
     }
+
+
+def run_reweighing_for_attr(ds, prot_attr: str):
+  
+    X, y = dataset_to_xy(ds)
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.3, shuffle=False
+    )
+
+   
+    df_train = X_train.copy()
+    if isinstance(df_train.index, pd.MultiIndex):
+        df_train = df_train.reset_index()
+    df_train["label"] = np.asarray(y_train)
+
+    bld_train = BinaryLabelDataset(
+        df=df_train,
+        label_names=["label"],
+        protected_attribute_names=[prot_attr],
+        favorable_label=1,
+        unfavorable_label=0,
+    )
+
+    priv_val   = float(df_train[prot_attr].max())
+    unpriv_val = float(df_train[prot_attr].min())
+
+    RW = Reweighing(
+        unprivileged_groups=[{prot_attr: unpriv_val}],
+        privileged_groups=[{prot_attr: priv_val}],
+    )
+    RW.fit(bld_train)
+    bld_train_rw = RW.transform(bld_train)
+    instance_weights = bld_train_rw.instance_weights.ravel()
+
+    # Train weighted LogisticRegression on top
+    X_tr = X_train.copy()
+    if isinstance(X_tr.index, pd.MultiIndex):
+        X_tr = X_tr.reset_index()
+
+    X_te = X_test.copy()
+    if isinstance(X_te.index, pd.MultiIndex):
+        X_te = X_te.reset_index()
+
+    clf = Pipeline([
+        ("scaler", StandardScaler(with_mean=False)),
+        ("lr",     LogisticRegression(max_iter=2000)),
+    ])
+    clf.fit(X_tr, y_train, lr__sample_weight=instance_weights)
+
+    yhat = pd.Series(
+        clf.predict(X_te), index=y_test.index
+    ).astype("int64")
+
+    debug_info = prediction_debug_summary(yhat, yhat, label_name=f"Reweighing_{prot_attr}")
+    debug_info["train_size"] = int(len(y_train))
+    debug_info["test_size"]  = int(len(y_test))
+
+    return {
+        "y_pred":  yhat,
+        "summary": fairness_row(y_test, yhat, prot_attr),
+        "debug":   debug_info,
+    }
+
+
+def run_adversarial_debiasing_for_attr(ds, prot_attr: str,
+                                        num_epochs: int = 50,
+                                        batch_size: int = 128):
+
+    import tensorflow as tf
+    tf.compat.v1.disable_eager_execution()
+    X, y = dataset_to_xy(ds)
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.3, shuffle=False
+    )
+
+    def to_bld(X_split, y_split):
+        df = X_split.copy()
+        if isinstance(df.index, pd.MultiIndex):
+            df = df.reset_index()
+        df["label"] = np.asarray(y_split)
+        return BinaryLabelDataset(
+            df=df,
+            label_names=["label"],
+            protected_attribute_names=[prot_attr],
+            favorable_label=1,
+            unfavorable_label=0,
+        )
+
+    bld_train = to_bld(X_train, y_train)
+    bld_test  = to_bld(X_test,  y_test)
+
+    prot_idx   = list(bld_train.protected_attribute_names).index(prot_attr)
+    priv_val   = float(bld_train.protected_attributes[:, prot_idx].max())
+    unpriv_val = float(bld_train.protected_attributes[:, prot_idx].min())
+
+    tf.compat.v1.reset_default_graph()
+    sess = tf.compat.v1.Session()
+
+    adv_deb = AdversarialDebiasing(
+        privileged_groups=[{prot_attr: priv_val}],
+        unprivileged_groups=[{prot_attr: unpriv_val}],
+        scope_name=f"adv_deb_{prot_attr}",
+        debias=True,
+        sess=sess,
+        num_epochs=num_epochs,
+        batch_size=batch_size,
+    )
+
+    adv_deb.fit(bld_train)
+    bld_pred = adv_deb.predict(bld_test)
+    sess.close()
+
+    yhat = pd.Series(
+        bld_pred.labels.ravel().astype(int),
+        index=y_test.index,
+    )
+
+    debug_info = prediction_debug_summary(yhat, yhat, label_name=f"AdvDeb_{prot_attr}")
+    debug_info["train_size"] = int(len(y_train))
+    debug_info["test_size"]  = int(len(y_test))
+
+    return {
+        "y_pred":  yhat,
+        "summary": fairness_row(y_test, yhat, prot_attr),
+        "debug":   debug_info,
+    }
+
+
+
 def prediction_debug_summary(y_true, y_pred, label_name: str = "prediction"):
+
+    # debuge some issues in the mitigation predictions
     y_true_arr = np.asarray(y_true).astype(int)
     y_pred_arr = np.asarray(y_pred).astype(int)
 
