@@ -22,7 +22,8 @@ from lime.lime_tabular import LimeTabularExplainer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
-
+import plotly.express as px
+import plotly.graph_objects as go
 # for better reporting 
 def summarize_prediction_changes(audit_df: pd.DataFrame) -> dict:
     total = len(audit_df)
@@ -72,8 +73,8 @@ def compute_group_change_summary(X_test, audit_df: pd.DataFrame, prot_attr: str)
 
 
 def compare_fairness_before_after(y_test, baseline_pred, mitigated_pred, prot_attr: str) -> dict:
-    before = fairness_row(y_test, baseline_pred, prot_attr)
-    after = fairness_row(y_test, mitigated_pred, prot_attr)
+    before = fairness_row(y_test, baseline_pred, prot_attr) #using the baseline model 
+    after = fairness_row(y_test, mitigated_pred, prot_attr)  #using the mitigated model 
 
     delta = {}
     for k in before.keys():
@@ -92,8 +93,8 @@ def compare_fairness_before_after(y_test, baseline_pred, mitigated_pred, prot_at
 def build_expl(fairness_comparison: dict, change_summary: dict, group_summary: list[dict]) -> list[str]:
     lines = []
 
-    spd_before = fairness_comparison["before"].get("DP (stat parity diff)")
-    spd_after = fairness_comparison["after"].get("DP (stat parity diff)")
+    spd_before = fairness_comparison["before"].get("SP (stat parity diff)")
+    spd_after = fairness_comparison["after"].get("SP (stat parity diff)")
     acc_before = fairness_comparison["before"].get("Accuracy")
     acc_after = fairness_comparison["after"].get("Accuracy")
 
@@ -182,34 +183,34 @@ def run_post_mitigation_explainability(
     explanation_result = None
 
 
-    if explain_method == "logreg":
-        explanation_result = run_causal_gap_seed_ensemble(
-            ds=ds,
-            sens_attr=prot_attr,
-            chart_dir=chart_dir,
-            threshold=threshold,
-        )
-    elif explain_method == "nn":
-        explanation_result = run_causal_gap_neural_net(
-            ds=ds,
-            sens_attr=prot_attr,
-            chart_dir=chart_dir,
-            threshold=threshold,
-        )
-    elif explain_method == "feature":
-        explanation_result = run_causal_gap_feature_strategy(
-            ds=ds,
-            sens_attr=prot_attr,
-            chart_dir=chart_dir,
-            threshold=threshold,
-            feature_limit=feature_limit,
-            sens_weight=sens_weight,
-        )
+    # if explain_method == "logreg":
+    #     explanation_result = run_causal_gap_seed_ensemble(
+    #         ds=ds,
+    #         sens_attr=prot_attr,
+    #         chart_dir=chart_dir,
+    #         threshold=threshold,
+    #     )
+    # elif explain_method == "nn":
+    #     explanation_result = run_causal_gap_neural_net(
+    #         ds=ds,
+    #         sens_attr=prot_attr,
+    #         chart_dir=chart_dir,
+    #         threshold=threshold,
+    #     )
+    # elif explain_method == "feature":
+    #     explanation_result = run_causal_gap_feature_strategy(
+    #         ds=ds,
+    #         sens_attr=prot_attr,
+    #         chart_dir=chart_dir,
+    #         threshold=threshold,
+    #         feature_limit=feature_limit,
+    #         sens_weight=sens_weight,
+    #     )
 
     visuals = {}
 
-    if explanation_result:
-        visuals.update(build_explainability_visuals(explanation_result))
+    # if explanation_result:
+    #     visuals.update(build_explainability_visuals(explanation_result))
 
     group_chart = build_group_impact_chart(group_summary)
 
@@ -246,6 +247,77 @@ def run_post_mitigation_explainability(
                 visuals["lime_local"] = feature_attr_result["local_chart"]
 
 
+    # interaction_result = None
+
+    # if feature_attr_method == "shap":
+    #     try:
+    #         interaction_result = run_fairness_explainability_interaction(
+    #             ds=ds,
+    #             prot_attr=prot_attr,
+    #             mitigation_key=mitigation_key,
+    #             threshold=threshold,
+    #         )
+    #     except Exception:
+    #         interaction_result = None
+
+
+
+    gap_before_after = None
+    # try:
+    #     gap_before_after = run_gap_before_after(
+    #         ds=ds,
+    #         prot_attr=prot_attr,
+    #         mitigation_key=mitigation_key,
+    #         threshold=threshold,
+    #     )
+    # except Exception:
+    #     gap_before_after = None
+
+
+
+
+    proxy_risk = None
+
+
+
+    per_group_shap = None
+    if feature_attr_method == "shap":
+        try:
+            per_group_shap = run_per_group_shap(
+                ds=ds, prot_attr=prot_attr, mitigation_key=mitigation_key,
+            )
+        except Exception:
+            per_group_shap = None
+
+  
+    decision_boundary = None
+    try:
+        decision_boundary = run_decision_boundary_shift(ds=ds, prot_attr=prot_attr)
+    except Exception:
+        decision_boundary = None
+
+
+    change_explorer = None
+
+
+
+    tradeoff_curve = None # fairness and accuracy tradeoff curve
+    try:
+        tradeoff_curve = run_fairness_accuracy_tradeoff(
+            ds=ds, prot_attr=prot_attr,
+        )
+    except Exception:
+        tradeoff_curve = None
+
+    case_text = None
+
+    if feature_attr_result and "row_index" in feature_attr_result:
+        case_text = build_case_explanation_from_index(
+            ds,
+            prot_attr,
+            mitigation_key,
+            feature_attr_result["row_index"]
+        )
     return {
         "fairness_comparison": fairness_comparison,
         "change_summary": change_summary,
@@ -256,68 +328,15 @@ def run_post_mitigation_explainability(
         "explanation_result": explanation_result,
         "feature_attr_result": feature_attr_result,
         "visuals": visuals,
+        "case_explanation": case_text,
+     
+        "gap_before_after": gap_before_after,
+         "proxy_risk":        proxy_risk,
+        "per_group_shap":    per_group_shap,
+        "decision_boundary": decision_boundary,
+        "change_explorer":   change_explorer,
+        "tradeoff_curve":    tradeoff_curve,
         }
-
-
-def build_explainability_visuals(exp: dict) -> dict:
-    visuals = {}
-
-    all_examples = pd.DataFrame(exp.get("all_examples", []))
-    top_examples = pd.DataFrame(exp.get("top_examples", []))
-
-    # Gap distribution histogram
-    if not all_examples.empty and "causal_gap" in all_examples.columns:
-        fig_gap = px.histogram(
-            all_examples,
-            x="causal_gap",
-            nbins=40,
-            title="Distribution of Causal Gaps"
-        )
-        fig_gap.update_layout(margin=dict(l=20, r=20, t=50, b=20))
-        visuals["gap_hist"] = fig_gap.to_html(full_html=False, include_plotlyjs="cdn")
-
-    #  Actual vs counterfactual scatter plott
-    if not all_examples.empty and {"pred_actual", "pred_counterfactual"}.issubset(all_examples.columns):
-        scatter_df = all_examples.sample(3000, random_state=42) if len(all_examples) > 3000 else all_examples
-
-        fig_scatter = px.scatter(
-            scatter_df,
-            x="pred_actual",
-            y="pred_counterfactual",
-            color="label" if "label" in scatter_df.columns else None,
-            title="Actual vs Counterfactual Predictions",
-            hover_data=[c for c in ["causal_gap", "label", "pred_actual", "pred_counterfactual"] if c in scatter_df.columns],
-            opacity=0.25
-        )
-
-        fig_scatter.add_shape(
-            type="line",
-            x0=0, y0=0, x1=1, y1=1, 
-            line=dict(dash="dash")
-        )
-        fig_scatter.update_layout(margin=dict(l=20, r=20, t=50, b=20))
-        visuals["scatter"] = fig_scatter.to_html(full_html=False, include_plotlyjs=False)
-
-    # Label counts 
-    label_counts = exp.get("label_counts", {})
-    if label_counts:
-        df_labels = pd.DataFrame({
-            "label": list(label_counts.keys()),
-            "count": list(label_counts.values())
-        })
-        fig_donut = px.pie(
-            df_labels,
-            names="label",
-            values="count",
-            hole=0.55,
-            title="Explainability Label Distribution"
-        )
-        fig_donut.update_layout(margin=dict(l=20, r=20, t=50, b=20))
-        visuals["label_donut"] = fig_donut.to_html(full_html=False, include_plotlyjs=False)
-
- 
-
-    return visuals
 
 
 
@@ -347,7 +366,7 @@ def build_group_impact_chart(group_summary: list[dict]) -> str | None:
         margin=dict(l=20, r=20, t=50, b=20)
     )
 
-    return fig.to_html(full_html=False, include_plotlyjs=False)
+    return fig.to_html(full_html=False,  include_plotlyjs="cdn")
 
 
 def get_mitigation_audit_result(ds, prot_attr: str, mitigation_key: str):
@@ -408,6 +427,7 @@ def run_shap_surrogate_explanation(
     X_bg = X_surrogate.sample(min(max_background, len(X_surrogate)), random_state=42)
 
     def pred_fn(arr):
+        
         arr_df = pd.DataFrame(arr, columns=X_surrogate.columns)
         return surrogate.predict_proba(arr_df)[:, 1]
 
@@ -452,6 +472,7 @@ def run_shap_surrogate_explanation(
         "top_features": mean_abs.head(top_k).to_dict(),
         "global_chart": fig_global.to_html(full_html=False, include_plotlyjs=False),
         "local_chart": fig_local.to_html(full_html=False, include_plotlyjs=False),
+        "row_index": int(eval_idx[local_idx]),
     }
 
 
@@ -498,4 +519,357 @@ def run_lime_surrogate_explanation(
         "row_index": int(row_idx),
         "local_rules": exp.as_list(),
         "local_chart": fig_lime.to_html(full_html=False, include_plotlyjs=False),
+    }
+
+
+def build_case_explanation_from_index(ds, prot_attr, mitigation_key, row_idx):
+    X_train, X_test, y_train, y_test = get_mitigation_split(ds, prot_attr)
+    mitig = get_mitigation_audit_result(ds, prot_attr, mitigation_key)
+
+    audit_df = mitig["audit_df"].reset_index(drop=True)
+
+    row = audit_df.iloc[row_idx]
+
+    b = int(row["baseline_pred"])
+    m = int(row["mitigated_pred"])
+
+    if b != m:
+        return f"Prediction changed from {b} to {m}."
+    else:
+        return f"Prediction stayed the same at {b}."
+    
+
+
+
+    
+
+
+
+
+def run_per_group_shap(
+    ds,
+    prot_attr: str,
+    mitigation_key: str,
+    top_k: int = 10,
+    max_per_group: int = 200,
+) -> dict:
+    """
+    To compute the global shap per group to check which which features the mitigated model relies on for each protected group
+    """
+    import plotly.graph_objects as go
+
+    surrogate, X_surrogate, audit_df = fit_surrogate_for_mitigated_predictions(
+        ds, prot_attr, mitigation_key
+    )
+
+    # background data for shap explain
+    X_bg = X_surrogate.sample(min(100, len(X_surrogate)), random_state=42)
+
+    def pred_fn(arr): #defone the prediction function for the surrogate model
+        arr_df = pd.DataFrame(arr, columns=X_surrogate.columns)
+        return surrogate.predict_proba(arr_df)[:, 1]
+
+    explainer = shap.Explainer(pred_fn, X_bg)
+
+    # prot_attr must be present in X_surrogate as a column
+    if prot_attr not in X_surrogate.columns:
+        from modules.explainability_causal_variants import prepare_numeric_df
+        df_num = prepare_numeric_df(ds, prot_attr)
+        prot_vals = df_num[prot_attr].values[: len(X_surrogate)]
+        X_surrogate = X_surrogate.copy()
+        X_surrogate[prot_attr] = prot_vals
+
+    group_shap = {}
+    for group_val in sorted(X_surrogate[prot_attr].unique()):
+        mask = X_surrogate[prot_attr] == group_val
+        X_group = X_surrogate[mask].head(max_per_group)
+        if len(X_group) == 0:
+            continue
+
+        sv = explainer(X_group)
+        v  = np.asarray(sv.values)
+        if v.ndim == 3:
+            v = v[:, :, 1]
+
+        mean_abs = pd.Series(
+            np.abs(v).mean(axis=0),
+            index=X_surrogate.columns,
+        ).sort_values(ascending=False).head(top_k)
+
+        group_shap[str(int(group_val))] = mean_abs
+
+    if len(group_shap) < 2:
+        return {"error": "Not enough groups to compare.", "chart": None}
+
+    # union of top features across all groups
+    all_features = list(
+        dict.fromkeys(
+            feat
+            for series in group_shap.values()
+            for feat in series.index
+        )
+    )[:top_k]
+
+    fig = go.Figure()
+    colors = ["#3498db", "#e74c3c", "#2ecc71", "#f39c12"]
+    for i, (grp_label, series) in enumerate(group_shap.items()):
+        vals = [float(series.get(f, 0.0)) for f in all_features]
+        fig.add_bar(
+            name=f"Group {grp_label}",
+            x=all_features,
+            y=vals,
+            marker_color=colors[i % len(colors)],
+        )
+
+    fig.update_layout(
+        barmode="group",
+        title="Per-Group SHAP Feature Importance (privileged vs. unprivileged)",
+        xaxis_title="Feature",
+        yaxis_title="Mean |SHAP|",
+        margin=dict(l=20, r=20, t=50, b=20),
+    )
+
+    #  not used 
+    if len(group_shap) == 2:
+        g0, g1 = list(group_shap.values())
+        features_union = list(set(g0.index) | set(g1.index))
+        divergence = float(
+            sum(abs(g0.get(f, 0.0) - g1.get(f, 0.0)) for f in features_union)
+        )
+    else:
+        divergence = None
+
+    return {
+        "chart":      fig.to_html(full_html=False, include_plotlyjs=False),
+        "groups":     list(group_shap.keys()),
+        "divergence": divergence,
+    }
+
+
+# ROC (Reject Option Classification)
+
+def run_decision_boundary_shift(
+    ds,
+    prot_attr: str,
+) -> dict:
+ 
+    import plotly.graph_objects as go
+    from sklearn.model_selection import train_test_split as _split
+    from sklearn.metrics import balanced_accuracy_score as _bac
+
+    X_train, X_test, y_train, y_test = get_mitigation_split(ds, prot_attr)
+
+    X_fit, X_valid, y_fit, y_valid = _split(X_train, y_train, test_size=0.2, shuffle=False)
+
+    baseline_lr = Pipeline([
+        ("scaler", StandardScaler(with_mean=False)),
+        ("lr", LogisticRegression(max_iter=2000)),
+    ])
+    baseline_lr.fit(X_fit, y_fit)
+
+    score_valid = baseline_lr.predict_proba(X_valid)[:, 1]
+    score_test  = baseline_lr.predict_proba(X_test)[:, 1]
+
+    # replicate threshold sweep
+    thresholds = np.linspace(0.01, 0.99, 100)
+    ba_arr = np.array([
+        _bac(y_valid, (score_valid >= t).astype(int))
+        for t in thresholds
+    ])
+    best_thr = float(thresholds[np.argmax(ba_arr)])
+
+    # recover group membership from MultiIndex
+    X_test_plain = prepare_surrogate_features(X_test)
+    if prot_attr not in X_test_plain.columns:
+        prot_vals = X_test.index.get_level_values(prot_attr).values
+        X_test_plain.insert(0, prot_attr, prot_vals)
+
+
+    fig_dist = go.Figure()
+    colors = ["#3498db", "#e74c3c"]
+    for i, grp_val in enumerate(sorted(X_test_plain[prot_attr].unique())):
+        mask = X_test_plain[prot_attr] == grp_val
+        grp_scores = score_test[mask.values]
+        fig_dist.add_trace(go.Histogram(
+            x=grp_scores,
+            name=f"Group {int(grp_val)}",
+            opacity=0.6,
+            nbinsx=40,
+            marker_color=colors[i % len(colors)],
+        ))
+
+    fig_dist.add_vline(
+        x=best_thr,
+        line_dash="dash",
+        line_color="black",
+        annotation_text=f"Threshold = {best_thr:.3f}",
+        annotation_position="top right",
+    )
+    fig_dist.update_layout(
+        barmode="overlay",
+        title="Score Distribution per Group with Decision Boundary",
+        xaxis_title="Predicted score",
+        yaxis_title="Count",
+        margin=dict(l=20, r=20, t=50, b=20),
+    )
+
+    fig_sweep = go.Figure()
+    fig_sweep.add_trace(go.Scatter(
+        x=thresholds.tolist(),
+        y=ba_arr.tolist(),
+        mode="lines",
+        name="Balanced accuracy",
+        line_color="#2ecc71",
+    ))
+    fig_sweep.add_vline(
+        x=best_thr,
+        line_dash="dash",
+        line_color="black",
+        annotation_text=f"Best = {best_thr:.3f}",
+        annotation_position="top right",
+    )
+    fig_sweep.update_layout(
+        title="Threshold Sweep: Balanced Accuracy",
+        xaxis_title="Threshold",
+        yaxis_title="Balanced accuracy",
+        margin=dict(l=20, r=20, t=50, b=20),
+    )
+
+    return {
+        "best_threshold":  best_thr,
+        "dist_chart":      fig_dist.to_html(full_html=False, include_plotlyjs=False),
+        "sweep_chart":     fig_sweep.to_html(full_html=False, include_plotlyjs=False),
+    }
+
+
+
+
+def run_fairness_accuracy_tradeoff( #ROC PLOT, the tradeoff between fairness and accuracy
+    ds,
+    prot_attr: str,
+) -> dict:
+    """
+    For the ROC threshold sweep, this plot every point change  as a curve, 
+    SPD => on X axis, Accuracy => on Y axis.
+    Also plots the single points for LFR and GSR so all three algorithms
+    appear togather 
+    """
+    import plotly.graph_objects as go
+    from sklearn.model_selection import train_test_split as _split
+    from sklearn.metrics import accuracy_score as _acc
+
+    X_train, X_test, y_train, y_test = get_mitigation_split(ds, prot_attr)
+    X_fit, X_valid, y_fit, y_valid = _split(X_train, y_train, test_size=0.2, shuffle=False)
+
+    baseline_lr = Pipeline([
+        ("scaler", StandardScaler(with_mean=False)),
+        ("lr", LogisticRegression(max_iter=2000)),
+    ])
+    baseline_lr.fit(X_fit, y_fit)
+    score_test = baseline_lr.predict_proba(X_test)[:, 1]
+
+    # sweep multiple thresholds to get the ROC curve 
+    thresholds = np.linspace(0.01, 0.99, 80)
+    roc_points = []
+    for t in thresholds:
+        y_hat = pd.Series(
+            (score_test >= t).astype(int), index=y_test.index
+        ).astype("int64")
+        row = fairness_row(y_test, y_hat, prot_attr)
+        spd = row.get("SP (stat parity diff)")
+        acc = row.get("Accuracy")
+        if spd is not None and acc is not None:
+            roc_points.append({
+                "threshold": float(t),
+                "abs_spd": float(abs(spd)),
+                "accuracy": float(acc),
+            })
+
+    roc_curve_df = pd.DataFrame(roc_points)
+
+    # for the baseline point, use the default threshold of 0.5
+    baseline_pred = pd.Series(
+        (score_test >= 0.5).astype(int), index=y_test.index
+    ).astype("int64")
+    baseline_row = fairness_row(y_test, baseline_pred, prot_attr)
+
+    # LFR and GSR 
+    algorithm_points = []
+
+    try:# try for LFR
+        lfr_result = run_lfr_with_predictions(ds, prot_attr)
+        lfr_row = lfr_result["summary"]
+        algorithm_points.append({
+            "label": "LFR (Pre-processing)",
+            "abs_spd": float(abs(lfr_row.get("SP (stat parity diff)", 0))),
+            "accuracy": float(lfr_row.get("Accuracy", 0)),
+            "color": "#9b59b6",
+        })
+    except Exception:
+        pass
+
+    try: # Try for GSR
+        gsr_result = run_gsr_with_predictions(ds, prot_attr)
+        gsr_row = gsr_result["summary"]
+        algorithm_points.append({
+            "label": "GSR (In-processing)",
+            "abs_spd": float(abs(gsr_row.get("SP (stat parity diff)", 0))),
+            "accuracy": float(gsr_row.get("Accuracy", 0)),
+            "color": "#e67e22",
+        })
+    except Exception:
+        pass
+
+    # Add the figure
+    fig = go.Figure()
+
+    # ROC sweep curve
+    if not roc_curve_df.empty:
+        fig.add_trace(go.Scatter(
+            x=roc_curve_df["abs_spd"].tolist(),
+            y=roc_curve_df["accuracy"].tolist(),
+            mode="lines",
+            name="ROC threshold sweep",
+            line=dict(color="#3498db", width=2),
+            hovertemplate="threshold=%{customdata:.3f}<br>|SPD|=%{x:.4f}<br>Acc=%{y:.4f}",
+            customdata=roc_curve_df["threshold"].tolist(),
+        ))
+
+    # baseline point
+    spd_b = baseline_row.get("SP (stat parity diff)")
+    acc_b = baseline_row.get("Accuracy")
+    if spd_b is not None and acc_b is not None:
+        fig.add_trace(go.Scatter(
+            x=[abs(float(spd_b))],
+            y=[float(acc_b)],
+            mode="markers+text",
+            name="Baseline",
+            marker=dict(color="#2c3e50", size=12, symbol="diamond"),
+            text=["Baseline"],
+            textposition="top center",
+        ))
+
+    # algorithm points
+    for pt in algorithm_points:
+        fig.add_trace(go.Scatter(
+            x=[pt["abs_spd"]],
+            y=[pt["accuracy"]],
+            mode="markers+text",
+            name=pt["label"],
+            marker=dict(color=pt["color"], size=14, symbol="star"),
+            text=[pt["label"]],
+            textposition="top center",
+        ))
+
+    fig.update_layout(
+        title="Fairness–Accuracy Tradeoff (lower |SPD| = fairer)",
+        xaxis_title="|Statistical Parity Difference| (lower = fairer)",
+        yaxis_title="Accuracy",
+        margin=dict(l=20, r=20, t=50, b=20),
+    )
+
+    return {
+        "chart":           fig.to_html(full_html=False, include_plotlyjs=False),
+        "n_roc_points":    len(roc_points),
+        "algorithm_points": algorithm_points,
     }
